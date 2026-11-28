@@ -1,7 +1,7 @@
 name: Release
 
 env:
-  R2V: 6.0.8
+  R2V: 6.2.6
 
 on:
   push:
