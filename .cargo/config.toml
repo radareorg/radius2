@@ -1,0 +1,3 @@
+[env]
+# Bundled Boolector declares CMake 3.3, which CMake 4 no longer supports.
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"

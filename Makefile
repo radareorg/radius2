@@ -3,7 +3,7 @@ DESTDIR?=
 BINDIR=$(DESTDIR)$(PREFIX)/bin/
 
 all:
-	CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo b -r
+	cargo b -r
 
 clean:
 	rm -rf b
