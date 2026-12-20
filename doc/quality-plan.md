@@ -10,7 +10,41 @@ The [solver stack](../vendor/README.md) now builds from local workspace members.
 
 Phase 2 added three-way feasibility checks, explicit enumeration limits and checked unsigned bounds. The scheduler retains incomplete states for diagnostics. See [solver outcomes](../radius/README.md#solver-outcomes) and [time limits](solve.md#time-limits) for the library and CLI contracts.
 
-The measurements and source locations below refer to the original review. Use the maintenance guide for current build commands.
+See [Phase 3 measurements](#phase-3-measurements) for current benchmarks. The baseline and original review below retain their historical source locations.
+
+## Phase 3 measurements
+
+Run the benchmark from the workspace root with radare2 on PATH.
+
+```sh
+cargo test --locked --offline --release -p radius2 --lib benchmark::baseline -- --ignored --nocapture
+```
+
+The benchmark uses a single thread and excludes radare2 startup. Each case warms up once, checks its results and reports the median of 11 wall-clock samples. Test-only counters track SAT calls through Radius2's Solver, shallow State clones and peak scheduler queue length. The hello case includes one input clone per execution. The duplicate case explicitly creates independent solver contexts, which the shallow clone counter excludes.
+
+Compared the benchmark commit `8152099` with `9cbb354` on macOS arm64 using rustc 1.100.0-beta.13 and radare2 6.2.7 +41289. Each entry is the median of five runs of the corresponding release test binary, alternating builds. Run separately from compilation to limit CPU contention.
+
+| Work per sample | Before (µs) | After (µs) | SAT calls | State clones | Peak queue |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 20 hello executions | 12,820 | 12,764 | 20 | 20 | 1 |
+| 50,000 register iterations | 11,689 | 9,220 | 0 | 0 | 0 |
+| 10 state duplicates with 64 extra memory pages | 1,198 | 1,011 | 0 | 0 | 0 |
+| 128 arithmetic queries | 22,050 | 22,053 | 128 | 0 | 0 |
+
+Register iterations took 21.1% less time and state duplication took 15.6% less. The hello and arithmetic differences were within run-to-run variation. All counters were unchanged.
+
+The hello fixture checks the final PC and stdout. It has a single path, so these numbers say little about workloads with many branches. The arithmetic batch reads 128 sums with a constrained input. No native solver performance claim follows from these timings.
+
+From `bc34c1e` to `2de2b99`, the six changed source files outside dedicated tests and benchmarks shrank by 166 lines, including the cost of the new counter hooks. The dedicated test and benchmark files grew by 238 lines. The refactors alone removed a net 182 lines after the benchmark commit.
+
+The scheduler still runs on one thread. Use independent solver contexts when isolating native assertions. The arithmetic changes fix mixed-width signed comparisons, align negative signed division by zero with Boolector and define division and remainder by zero for borrowed unsigned values. State duplication now translates the previous PC into the new context.
+
+Refresh the CLI help snapshot after changing options, then run the test again without the environment variable to verify it.
+
+```sh
+UPDATE_RADIUS_HELP=1 cargo test -p radius2 --test cli_help
+cargo test -p radius2 --test cli_help
+```
 
 ## Baseline
 
