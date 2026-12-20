@@ -44,8 +44,8 @@ pub extern "C" fn callback(void_ptr_to_ts: *mut std::os::raw::c_void) -> i32 {
     let timeout_state = unsafe { &*(void_ptr_to_ts as *const TimeoutState) };
     match timeout_state.get_timeout_duration() {
         None => 0, // no timeout set, keep going
-        Some(timeout_duration) => {
-            i32::from(timeout_state.get_current_operation_start_time().elapsed() > timeout_duration)
-        }
+        Some(timeout_duration) => i32::from(
+            timeout_state.get_current_operation_start_time().elapsed() >= timeout_duration,
+        ),
     }
 }

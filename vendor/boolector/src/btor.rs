@@ -497,6 +497,10 @@ impl Btor {
     /// assert_eq!(btor.sat(), SolverResult::Unknown);
     /// ```
     pub fn sat(&self) -> SolverResult {
+        // Even trivial formulas may finish before the first native callback.
+        if self.timeout_state.get_timeout_duration() == Some(std::time::Duration::ZERO) {
+            return SolverResult::Unknown;
+        }
         self.timeout_state.restart_timer();
         #[allow(non_upper_case_globals)]
         match unsafe { boolector_sat(self.as_raw()) } as u32 {
@@ -809,4 +813,18 @@ fn cloned_timeout_is_independent() {
     drop(parent);
     child.set_opt(BtorOption::SolverTimeout(None));
     assert_eq!(child.sat(), SolverResult::Sat);
+}
+
+#[cfg(all(test, feature = "vendor-lgl"))]
+#[test]
+fn incremental_timeout_does_not_cancel_next_check() {
+    use std::time::Duration;
+    let btor = Btor::new();
+    btor.set_opt(BtorOption::Incremental(true));
+    btor.set_opt(BtorOption::SolverTimeout(Some(Duration::ZERO)));
+    assert_eq!(btor.sat(), SolverResult::Unknown);
+    assert_eq!(unsafe { boolector_terminate(btor.as_raw()) }, 1);
+    btor.set_opt(BtorOption::SolverTimeout(Some(Duration::from_secs(60))));
+    assert_eq!(btor.sat(), SolverResult::Sat);
+    assert_eq!(unsafe { boolector_terminate(btor.as_raw()) }, 0);
 }

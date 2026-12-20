@@ -2884,6 +2884,8 @@ btor_check_sat (Btor *btor, int32_t lod_limit, int32_t sat_limit)
   BtorSolverResult res;
   uint32_t engine;
 
+  /* A previous timeout must not cancel subsequent incremental queries. */
+  btor->cbs.term.done = 0;
   start = btor_util_time_stamp ();
 
   BTOR_MSG (btor->msg, 1, "calling SAT");
