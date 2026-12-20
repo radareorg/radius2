@@ -1435,18 +1435,16 @@ impl BVSolution {
     ///
     /// For a code example, see [`BV::new()`](struct.BV.html#method.new).
     pub fn as_u64(&self) -> Option<u64> {
-        let disambiguated = self.disambiguate();
-        let binary_string = disambiguated.as_01x_str();
-        if binary_string.len() > 64 {
-            None
-        } else {
-            Some(u64::from_str_radix(&binary_string, 2).unwrap_or_else(|e| {
-                panic!(
-                    "Got the following error while trying to parse {:?} as a binary string: {}",
-                    binary_string, e
-                )
-            }))
+        let bits = self.as_01x_str();
+        if bits.is_empty() || bits.len() > 64 {
+            return None;
         }
+        // Choose zero for don't-care bits without allocating another string.
+        bits.bytes().try_fold(0, |value, bit| match bit {
+            b'0' | b'x' => Some(value << 1),
+            b'1' => Some((value << 1) | 1),
+            _ => None,
+        })
     }
 
     /// Get a `bool` value for the `BVSolution`. In the event that this
@@ -1467,5 +1465,18 @@ impl BVSolution {
         } else {
             None
         }
+    }
+}
+
+#[test]
+fn unsigned_width_and_model_conversions() {
+    let btor = std::rc::Rc::new(Btor::new());
+    let wide = BV::from_u64(btor.clone(), u64::MAX, 128);
+    assert_eq!(wide.as_u64(), Some(u64::MAX));
+    assert_eq!(BV::ones(btor, 65).as_u64(), None);
+    assert_eq!(BVSolution::from_01x_str("1x01").as_u64(), Some(9));
+    assert_eq!(BVSolution::from_01x_str("1".repeat(64)).as_u64(), Some(u64::MAX));
+    for bits in ["".into(), "2".into(), "0".repeat(65)] {
+        assert_eq!(BVSolution::from_01x_str(bits).as_u64(), None);
     }
 }
