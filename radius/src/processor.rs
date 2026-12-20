@@ -959,6 +959,17 @@ impl Processor {
         }
     }
 
+    fn collect_break(&mut self, mut state: State, results: &mut Vec<State>) -> bool {
+        if state.is_sat() {
+            results.push(state);
+            return true;
+        }
+        if matches!(state.status, StateStatus::Incomplete(_)) {
+            self.incomplete.push(state);
+        }
+        false
+    }
+
     /// run the state until completion based on mode
     pub fn run(&mut self, state: State, mode: RunMode) -> Vec<State> {
         self.incomplete.clear();
@@ -996,14 +1007,12 @@ impl Processor {
                         std::iter::once(current_state).chain(new_states.into_iter().map(Box::new))
                     {
                         candidate.sync_failure();
-                        if candidate.status == StateStatus::Break
-                            && mode != RunMode::Multiple
-                            && candidate.is_sat()
-                        {
-                            results.push(*candidate);
-                            return results;
-                        }
                         match candidate.status {
+                            StateStatus::Break if mode != RunMode::Multiple => {
+                                if self.collect_break(*candidate, &mut results) {
+                                    return results;
+                                }
+                            }
                             StateStatus::Incomplete(_) => self.incomplete.push(*candidate),
                             StateStatus::Unsat => {}
                             _ => states.push(candidate),
@@ -1012,13 +1021,9 @@ impl Processor {
                 }
                 StateStatus::Merge => self.merge(*current_state),
                 StateStatus::Break => {
-                    if current_state.is_sat() {
-                        results.push(*current_state);
-                        if mode != RunMode::Multiple {
-                            return results;
-                        }
-                    } else if matches!(current_state.status, StateStatus::Incomplete(_)) {
-                        self.incomplete.push(*current_state);
+                    if self.collect_break(*current_state, &mut results) && mode != RunMode::Multiple
+                    {
+                        return results;
                     }
                 }
                 StateStatus::Incomplete(_) => self.incomplete.push(*current_state),

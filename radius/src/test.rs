@@ -747,3 +747,28 @@ fn signed_division_matches_boolector_at_zero_and_overflow() {
         }
     }
 }
+
+#[test]
+fn breakpoints_check_each_result_once_and_preserve_pending_merges() {
+    use crate::{benchmark::SAT, processor::RunMode, Radius, StateStatus};
+    let mut radius = Radius::new("../tests/hello");
+    radius.breakpoint(0x1149);
+    let initial = radius.call_state(0x1149);
+    for mode in [RunMode::Step, RunMode::Single, RunMode::Multiple] {
+        SAT.set(0);
+        let results = radius.processor.run(initial.clone(), mode);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].status, StateStatus::Break);
+        assert_eq!(SAT.get(), 1);
+    }
+    let mut first = initial.clone();
+    first.set_break();
+    first.pid = 1;
+    radius.processor.merge(initial);
+    assert_eq!(radius.run(first.clone(), 1).unwrap().pid, 1);
+    assert_eq!(radius.processor.merges.len(), 1);
+    let all = radius.run_all(first);
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].pid, 1);
+    assert!(radius.processor.merges.is_empty());
+}
