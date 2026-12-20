@@ -11,6 +11,20 @@ env:
   R2V: 6.1.2
 
 jobs:
+  quality:
+    name: Rust formatting and Clippy
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Install pinned Rust tools
+      run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+    - name: Check formatting
+      run: cargo fmt --all -- --check
+    - name: Lint the workspace
+      run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+
   build-linux:
     name: Build (Linux)
     runs-on: ubuntu-latest
@@ -27,8 +41,6 @@ jobs:
         wget https://github.com/radareorg/radare2/releases/download/${{env.R2V}}/radare2-dev_${{env.R2V}}_amd64.deb
         sudo dpkg -i radare2_${{env.R2V}}_amd64.deb
         sudo dpkg -i radare2-dev_${{env.R2V}}_amd64.deb
-    - name: Lint solver crates
-      run: cargo clippy --locked -p boolector -p boolector-sys --all-targets --all-features -- -D warnings
     - name: Build
       run: cargo build --verbose --release
     - name: Run tests
