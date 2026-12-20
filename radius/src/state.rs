@@ -235,7 +235,7 @@ impl State {
             let values = memory.mem.remove(&addr).unwrap();
             memory.mem.insert(
                 addr,
-                values.iter().map(|v| solver.translate_value(&v)).collect(),
+                values.iter().map(|v| solver.translate_value(v)).collect(),
             );
         }
 
@@ -724,7 +724,7 @@ impl State {
             self.memory.read(addr, READ_CACHE, &mut bvals);
             let bytes: Vec<u8> = bvals
                 .iter()
-                .map(|bval| self.solver.evalcon_to_u64(&bval).unwrap() as u8)
+                .map(|bval| self.solver.evalcon_to_u64(bval).unwrap() as u8)
                 .collect();
 
             self.r2api.write(addr, bytes.clone());
@@ -809,9 +809,9 @@ impl State {
                         let v = file.content.get(i).unwrap_or(&space);
                         let cv = cfile.content.get(i).unwrap_or(&space);
                         if i < cfile.content.len() {
-                            cfile.content[i] = state.cond(&asserted, &v, &cv);
+                            cfile.content[i] = state.cond(&asserted, v, cv);
                         } else {
-                            cfile.content.push(state.cond(&asserted, &v, &cv));
+                            cfile.content.push(state.cond(&asserted, v, cv));
                         }
                     }
                 }

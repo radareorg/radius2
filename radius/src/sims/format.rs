@@ -115,7 +115,7 @@ pub fn format_one(
                 result.extend(format_uint(state, &c, arg, &preformat_str));
             } else {
                 must_be_formats(state, &c, &NONUINTS);
-                let cl = tolower(state, &[c.clone()]);
+                let cl = tolower(state, std::slice::from_ref(&c));
                 let cc = state.solver.evalcon_to_u64(&cl).unwrap_or(0) as u8;
 
                 match cc as char {
@@ -133,9 +133,9 @@ pub fn format_one(
             // capitalize letters if format is uppercase (X, F, G etc)
             let up = isupper(state, &[c]);
             if up.as_u64() != Some(0) {
-                for i in 0..result.len() {
-                    let upper = toupper(state, &[result[i].clone()]);
-                    result[i] = state.cond(&up, &upper, &result[i]);
+                for value in &mut result {
+                    let upper = toupper(state, std::slice::from_ref(value));
+                    *value = state.cond(&up, &upper, value);
                 }
             }
 
@@ -148,7 +148,7 @@ pub fn format_one(
 }
 
 fn format_to_base(state: &mut State, c: &Value) -> Value {
-    let f = tolower(state, &[c.to_owned()]); // X -> x
+    let f = tolower(state, std::slice::from_ref(c)); // X -> x
     let mut base = vc(10); // default to 10
     base = state.cond(&f.eq(&vc('x' as u64)), &vc(16), &base);
     base = state.cond(&f.eq(&vc('p' as u64)), &vc(16), &base);
@@ -393,7 +393,7 @@ fn atoi_concrete(state: &mut State, addr: &Value, base: &Value, len: usize) -> V
 // for now and maybe forever this only works for strings that
 // don't have garbage in them. so only strings with digits or +/-
 pub fn atoi_helper(state: &mut State, addr: &Value, base: &Value, size: u64) -> Value {
-    let length = state.memory_strlen(&addr, &Value::Concrete(64, 0));
+    let length = state.memory_strlen(addr, &Value::Concrete(64, 0));
     let data = state.memory_read(addr, &length);
     let len = data.len();
 

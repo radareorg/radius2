@@ -880,7 +880,7 @@ impl R2Api {
     pub fn get_syscall_num(&mut self, sys_str: &str) -> R2Result<u64> {
         let cmd = format!("asl {}", sys_str);
         let ret = self.ccmd(cmd.as_str())?;
-        Ok((&ret[0..ret.len() - 1]).parse::<u64>().unwrap())
+        Ok(ret[0..ret.len() - 1].parse::<u64>().unwrap())
     }
 
     pub fn get_syscalls(&mut self) -> R2Result<Vec<Syscall>> {
@@ -1005,13 +1005,13 @@ impl R2Api {
             let f_imps: Vec<FridaImport> = self.json(":iij")?;
 
             Ok(f_imps
-                .iter()
+                .into_iter()
                 .map(|f| Import {
                     name: f.name.to_owned(),
-                    r#type: f.r#type.to_owned(),
+                    r#type: f.r#type,
                     ordinal: f.index,
                     plt: f.address,
-                    bind: f.name.to_owned(),
+                    bind: f.name,
                 })
                 .collect())
         }
@@ -1161,7 +1161,7 @@ impl R2Api {
                 let loaded = full_paths.iter().any(|x| x == &lib_path);
                 if !loaded && Path::new(&lib_path).exists() {
                     let load_addr = (high_addr & 0xfffffffffffff000) + 0x3000; // idk
-                    self.cmd(format!("o {} {}", &lib_path, load_addr).as_str())?;
+                    self.cmd(format!("o {} {}", lib_path, load_addr).as_str())?;
                     full_paths.push(lib_path);
 
                     sections = self.get_segments().unwrap();

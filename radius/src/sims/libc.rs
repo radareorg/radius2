@@ -113,7 +113,7 @@ pub fn scanf(state: &mut State, args: &[Value]) -> Value {
     if length.as_u64().unwrap() == MAX_LEN {
         let buf = state.memory_alloc(&length.add(&vc(1)));
         read(state, &[vc(0), buf.clone(), length]);
-        let result = format::scan(state, &[&[buf.clone()], args].concat());
+        let result = format::scan(state, &[std::slice::from_ref(&buf), args].concat());
         state.memory_free(&buf);
         result
     } else {
@@ -814,7 +814,7 @@ pub fn getopt(state: &mut State, args: &[Value]) -> Value {
         let optstr = state.memory_read_cstring(optstr_addr);
 
         let argv_addr = state.memory_read_ptr(&args[1].add(&vc(optind * ptr)));
-        let argv_len = strlen(state, &[argv_addr.clone()]);
+        let argv_len = strlen(state, std::slice::from_ref(&argv_addr));
 
         let arg = state.memory_read(&argv_addr, &argv_len);
         let mut result = vc(-1i64 as u64);

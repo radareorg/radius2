@@ -395,7 +395,7 @@ fn main() {
     let mut radius = Radius::new_with_options(matches.value_of("path"), &options);
 
     if !dir.exists() {
-        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir).unwrap();
     }
 
     let max_states = matches
@@ -538,7 +538,7 @@ fn main() {
     if default_args || has_argv_env {
         if default_args {
             argvs = vec![path];
-            argvs.extend(symbol_names.clone())
+            argvs.extend_from_slice(&symbol_names);
         }
 
         let mut argv = vec![];
@@ -583,7 +583,7 @@ fn main() {
         let cons = if cons[2 * i + 1].starts_with('@') {
             &cons[2 * i + 1][1..]
         } else {
-            &cons[2 * i + 1]
+            cons[2 * i + 1]
         };
         state.constrain_bytes_bv(bv, cons);
     }
@@ -632,13 +632,10 @@ fn main() {
         let ind = 3 * i;
         let mut length: u32 = sets[ind + 2].parse().unwrap();
 
-        let mut is_ref = false;
-        let valstr = if sets[ind + 1][0..1].to_owned() == "&" {
-            is_ref = true;
-            &sets[ind + 1][1..]
-        } else {
-            &sets[ind + 1][0..]
-        };
+        let raw = sets[ind + 1];
+        let reference = raw.strip_prefix('&');
+        let is_ref = reference.is_some();
+        let valstr = reference.unwrap_or(raw);
 
         let lit = radius.processor.get_literal(valstr);
         let mut value = if let Some(Word::Literal(val)) = lit {
@@ -757,7 +754,7 @@ fn main() {
                         vc(-1i64 as u64)
                     };
 
-                    if inc.to_owned() == "include" {
+                    if *inc == "include" {
                         end_state.assert(&!index.eq(&vc(-1i64 as u64)));
                     } else {
                         end_state.assert(&index.eq(&vc(-1i64 as u64)));

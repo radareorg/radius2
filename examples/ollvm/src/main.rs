@@ -36,7 +36,7 @@ fn main() {
         end_state.solver.push();
         end_state.assert(&rcx.eq(&vc(hash)));
         let reved = end_state.evaluate_string(&flag).unwrap();
-        print!("{}", &reved.chars().rev().collect::<String>());
+        print!("{}", reved.chars().rev().collect::<String>());
         end_state.solver.pop();
         io::stdout().flush().unwrap();
     }

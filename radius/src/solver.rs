@@ -218,7 +218,7 @@ impl Solver {
     pub fn pop(&mut self) {
         self.btor.pop(1);
         let index = self.indexes.pop().unwrap();
-        self.assertions = self.assertions[..index].to_owned();
+        self.assertions.truncate(index);
     }
 
     #[inline]

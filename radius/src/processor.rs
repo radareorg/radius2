@@ -13,7 +13,6 @@ use crate::sims::{Sim, SimMethod};
 
 use std::collections::BinaryHeap;
 use std::mem;
-use std::rc::Rc;
 use colored::*;
 
 use std::collections::BTreeMap;
@@ -954,7 +953,7 @@ impl Processor {
         // that have the lowest number of visits for the current PC
         let mut states = BinaryHeap::new();
         let mut results = vec![];
-        states.push(Rc::new(state));
+        states.push(Box::new(state));
 
         // run until empty for single, until split for parallel
         // or until every state is at the breakpoint for multiple
@@ -972,55 +971,53 @@ impl Processor {
                     // let mut merge = self.merges.remove(&key).unwrap();
                     let (_k, mut merge) = self.merges.pop_first().unwrap();
                     merge.status = StateStatus::PostMerge;
-                    states.push(Rc::new(merge));
+                    states.push(Box::new(merge));
                 }
             }
 
-            let mut current_rc = states.pop().unwrap();
-            let current_state = Rc::make_mut(&mut current_rc);
-
+            let mut current_state = states.pop().unwrap();
             match current_state.status {
                 StateStatus::Active | StateStatus::PostMerge => {
-                    let new_states = self.step(current_state);
+                    let new_states = self.step(&mut current_state);
                     // ugly but prevents lots of wasted effort, needs serious refactor
                     if current_state.status == StateStatus::Break && current_state.is_sat() {
                         if mode != RunMode::Multiple {
-                            results.push(current_state.to_owned());
+                            results.push(*current_state);
                             return results;
                         }
                     }
                     for mut state in new_states {
                         if state.status == StateStatus::Break && state.is_sat() {
                             if mode != RunMode::Multiple {
-                                results.push(state.to_owned());
+                                results.push(state);
                                 return results;
                             }
                         }
-                        states.push(Rc::new(state));
+                        states.push(Box::new(state));
                     }
-                    states.push(current_rc);
+                    states.push(current_state);
                 }
                 StateStatus::Merge => {
-                    self.merge(current_state.to_owned());
+                    self.merge(*current_state);
                 }
                 StateStatus::Break => {
                     if current_state.is_sat() {
-                        results.push(current_state.to_owned());
+                        results.push(*current_state);
                         if mode != RunMode::Multiple {
                             return results;
                         }
                     }
                 }
                 StateStatus::Crash(_addr, _len) => {
-                    self.crashes.push(current_state.to_owned());
+                    self.crashes.push(*current_state);
                 }
                 _ => {}
             }
 
             // single step mode always returns states
             if step || (split && states.len() > 1) {
-                while let Some(mut state) = states.pop() {
-                    results.push(Rc::make_mut(&mut state).to_owned());
+                while let Some(state) = states.pop() {
+                    results.push(*state);
                 }
                 return results;
             }

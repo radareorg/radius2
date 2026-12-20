@@ -232,7 +232,7 @@ fn symmem() {
     use std::rc::Rc;
 
     let mut radius =
-        Radius::new_with_options(Some("../tests/symmem"), &vec![RadiusOption::Debug(false)]);
+        Radius::new_with_options(Some("../tests/symmem"), &[RadiusOption::Debug(false)]);
 
     let main = radius.r2api.get_address("main").unwrap();
     let mut state = radius.call_state(main);

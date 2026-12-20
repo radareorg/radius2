@@ -37,7 +37,7 @@ fn main() {
     // solving takes the majority of the ~5 sec runtime
     let mut flag_bytes = vec![]; // the hook writes the flag bytes, collect them
     for input in new_state.context.get("ints").unwrap() {
-        flag_bytes.push(new_state.solver.eval_to_u64(&input).unwrap() as u8);
+        flag_bytes.push(new_state.solver.eval_to_u64(input).unwrap() as u8);
     }
     let flag = String::from_utf8(flag_bytes).unwrap();
 
