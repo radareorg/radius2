@@ -26,5 +26,6 @@ pub mod value;
 pub use crate::radius::{Radius, RadiusOption};
 pub use crate::registers::Registers;
 pub use crate::sims::{Sim, SimMethod};
-pub use crate::state::State;
+pub use crate::solver::{Enumeration, Incomplete, QueryError, SolverResult};
+pub use crate::state::{State, StateStatus};
 pub use crate::value::{vc, Value};

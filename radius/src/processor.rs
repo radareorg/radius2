@@ -55,6 +55,8 @@ pub struct Processor {
     pub visited: HashSet<u64>,
     pub merges: BTreeMap<u64, State>,
     pub crashes: Vec<State>,
+    /// States stopped by inconclusive queries during the most recent run.
+    pub incomplete: Vec<State>,
     pub selfmodify: bool,
     pub optimized: bool,
     pub debug: bool,
@@ -223,7 +225,9 @@ impl Processor {
     // perform an emulated syscall using the definitions in syscall.rs
     pub fn do_syscall(&self, state: &mut State) {
         let sys_val = state.registers.get_with_alias("SN");
-        let sys_num = state.solver.evalcon_to_u64(&sys_val).unwrap();
+        let Some(sys_num) = state.solver.evalcon_to_u64(&sys_val) else {
+            return;
+        };
 
         if let Some(sys) = self.syscalls.get(&sys_num) {
             let cc = state.r2api.get_syscall_cc().unwrap();
@@ -256,7 +260,7 @@ impl Processor {
         let mut word_index = 0;
         let words_len = words.len();
 
-        while word_index < words_len {
+        while word_index < words_len && !state.sync_failure() {
             let word = &words[word_index];
             word_index += 1;
 
@@ -598,6 +602,9 @@ impl Processor {
                 let args = self.get_args(state, &cc);
 
                 let ret = (sim.function)(state, &args);
+                if state.sync_failure() {
+                    return;
+                }
                 state.registers.set_with_alias(cc.ret.as_str(), ret);
 
                 // don't ret if sim changes the PC value
@@ -637,6 +644,9 @@ impl Processor {
                 state.set_inactive();
             } else {
                 self.parse(state, words);
+                if state.sync_failure() {
+                    return;
+                }
                 if in_delay {
                     self.resolve_delay(state);
                 }
@@ -822,6 +832,9 @@ impl Processor {
 
     /// Take single step with the state provided
     pub fn step(&mut self, state: &mut State) -> Vec<State> {
+        if state.sync_failure() {
+            return vec![];
+        }
         self.steps += 1;
         state.visit();
 
@@ -834,6 +847,9 @@ impl Processor {
             panic!("got an unexpected sym PC: {:?}", pc_value);
         }
 
+        if state.sync_failure() {
+            return vec![];
+        }
         let new_pc = state.registers.get_pc();
 
         if self.force && !state.esil.pcs.is_empty() {
@@ -871,7 +887,7 @@ impl Processor {
                     .collect();
 
                 if state.esil.pcs.is_empty() {
-                    state.esil.pcs = state.evaluate_many(&pc_val);
+                    state.esil.pcs = state.solver.execution_values(&pc_val);
                 }
             }
 
@@ -883,6 +899,9 @@ impl Processor {
             }
         }
 
+        if state.sync_failure() {
+            return vec![];
+        }
         if state.esil.pcs.len() > 1 || new_pc.as_u64().is_none() {
             let mut states: Vec<State> = Vec::with_capacity(pc_allocs);
 
@@ -916,8 +935,14 @@ impl Processor {
 
             // this is bad, 8 bytes is not enough, but this is what it is for now
             let mem = state.memory_read_value(&new_pc, 8);
+            if state.sync_failure() {
+                return vec![];
+            }
             if let Value::Symbolic(bv, _t) = &mem {
-                let possible = state.evaluate_many(bv);
+                let possible = state.solver.execution_values(bv);
+                if state.sync_failure() {
+                    return vec![];
+                }
                 if !possible.is_empty() {
                     let last = possible.len() - 1;
                     for pos in &possible[..last] {
@@ -936,6 +961,7 @@ impl Processor {
 
     /// run the state until completion based on mode
     pub fn run(&mut self, state: State, mode: RunMode) -> Vec<State> {
+        self.incomplete.clear();
         // Prioritize states with fewer visits to their current PC.
         let mut states = BinaryHeap::new();
         let mut results = vec![];
@@ -959,39 +985,42 @@ impl Processor {
             }
 
             let mut current_state = states.pop().unwrap();
+            current_state.sync_failure();
             match current_state.status {
                 StateStatus::Active | StateStatus::PostMerge => {
                     let new_states = self.step(&mut current_state);
-                    let stop = |s: &mut State| {
-                        s.status == StateStatus::Break && s.is_sat() && mode != RunMode::Multiple
-                    };
-                    if stop(&mut current_state) {
-                        results.push(*current_state);
-                        return results;
-                    }
-                    for mut state in new_states {
-                        if stop(&mut state) {
-                            results.push(state);
+                    // Preserve the original first-hit order and avoid rechecking breaks.
+                    for mut candidate in
+                        std::iter::once(current_state).chain(new_states.into_iter().map(Box::new))
+                    {
+                        candidate.sync_failure();
+                        if candidate.status == StateStatus::Break
+                            && mode != RunMode::Multiple
+                            && candidate.is_sat()
+                        {
+                            results.push(*candidate);
                             return results;
                         }
-                        states.push(Box::new(state));
+                        match candidate.status {
+                            StateStatus::Incomplete(_) => self.incomplete.push(*candidate),
+                            StateStatus::Unsat => {}
+                            _ => states.push(candidate),
+                        }
                     }
-                    states.push(current_state);
                 }
-                StateStatus::Merge => {
-                    self.merge(*current_state);
-                }
+                StateStatus::Merge => self.merge(*current_state),
                 StateStatus::Break => {
                     if current_state.is_sat() {
                         results.push(*current_state);
                         if mode != RunMode::Multiple {
                             return results;
                         }
+                    } else if matches!(current_state.status, StateStatus::Incomplete(_)) {
+                        self.incomplete.push(*current_state);
                     }
                 }
-                StateStatus::Crash(_addr, _len) => {
-                    self.crashes.push(*current_state);
-                }
+                StateStatus::Incomplete(_) => self.incomplete.push(*current_state),
+                StateStatus::Crash(..) => self.crashes.push(*current_state),
                 _ => {}
             }
 

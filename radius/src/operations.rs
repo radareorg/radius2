@@ -482,7 +482,7 @@ pub fn pop_concrete(state: &mut State, set_size: bool, sign_ext: bool) -> u64 {
 
     match &value {
         Value::Concrete(val, _t) => *val,
-        Value::Symbolic(_val, _t) => state.solver.evalcon_to_u64(&value).unwrap(),
+        Value::Symbolic(_val, _t) => state.solver.evalcon_to_u64(&value).unwrap_or_default(),
     }
 }
 
@@ -1106,13 +1106,26 @@ pub fn do_operation(state: &mut State, operation: &Operations) {
                 state.assert_bv(&condition);
             }
             let ip = state.registers.get_pc().as_u64().unwrap_or_default();
-            if let Some(bv) = state.solver.eval_to_bv(&value) {
-                let hex = state.solver.hex_solution(&bv).unwrap();
-                if let Some(string) = state.evaluate_string_bv(&bv) {
+            if let Some(bytes) = state
+                .solver
+                .eval_to_bv(&value)
+                .and_then(|bv| state.solver.solution_bytes(&bv))
+            {
+                let hex = crate::r2_api::hex_encode(&bytes);
+                let mut bytes = bytes;
+                if state.memory.endian == crate::r2_api::Endian::Little {
+                    bytes.reverse();
+                }
+                if let Ok(string) = String::from_utf8(bytes) {
                     println!("\n0x{:08x}    0x{} {:?}\n", ip, hex, string);
                 } else {
                     println!("\n0x{:08x}    0x{}\n", ip, hex);
                 }
+            } else if matches!(
+                state.solver.failure(),
+                Some(crate::QueryError::Incomplete(_))
+            ) {
+                println!("\n0x{:08x}    unknown\n", ip);
             } else {
                 println!("\n0x{:08x}    unsat\n", ip);
             }

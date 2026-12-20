@@ -220,8 +220,16 @@ impl Solver {
         }
     }
 
+    fn execution_model(&self, bv: &BitVec) -> Option<BVSolution> {
+        match self.model(bv) {
+            Ok(model) => Some(model),
+            Err(SolverResult::Unsat) => self.record(Err(QueryError::Unsat)),
+            Err(_) => self.record(Err(QueryError::Incomplete(Incomplete::Unknown))),
+        }
+    }
+
     pub fn evaluate(&self, bv: &BitVec) -> Option<Value> {
-        Some(Value::Concrete(self.model(bv).ok()?.as_u64()?, 0))
+        Some(Value::Concrete(self.execution_model(bv)?.as_u64()?, 0))
     }
 
     pub fn eval(&self, value: &Value) -> Option<Value> {
@@ -280,9 +288,11 @@ impl Solver {
     /// Constrain a scalar. Callers must explicitly slice wider terms.
     pub fn evalcon(&mut self, bv: &BitVec) -> Option<u64> {
         if bv.get_width() > 64 {
-            return None;
+            return self.record(Err(QueryError::Incomplete(Incomplete::Width(
+                bv.get_width(),
+            ))));
         }
-        let value = self.model(bv).ok()?.as_u64()?;
+        let value = self.execution_model(bv)?.as_u64()?;
         self.assert_bv(&bv._eq(&self.bvv(value, bv.get_width())));
         Some(value)
     }
@@ -336,7 +346,14 @@ impl Solver {
     }
 
     pub fn check_sat(&mut self, assertion: &Value) -> bool {
-        self.check_with(assertion) == SolverResult::Sat
+        match self.check_with(assertion) {
+            SolverResult::Sat => true,
+            SolverResult::Unsat => false,
+            SolverResult::Unknown => {
+                self.record::<()>(Err(QueryError::Incomplete(Incomplete::Unknown)));
+                false
+            }
+        }
     }
 
     /// Enumerate without committing any constraints. One final check distinguishes
@@ -375,13 +392,25 @@ impl Solver {
         self.enumerate(bv).values
     }
 
+    // A partial address set cannot safely stand in for every possible address.
+    pub(crate) fn execution_values(&self, bv: &BitVec) -> Vec<u64> {
+        let result = self.enumerate(bv);
+        if let Some(reason) = result.incomplete {
+            self.record::<()>(Err(QueryError::Incomplete(reason)));
+            return Vec::new();
+        } else if result.values.is_empty() {
+            self.record::<()>(Err(QueryError::Unsat));
+        }
+        result.values
+    }
+
     pub fn solution(&self, bv: &BitVec) -> Option<String> {
-        Some(self.model(bv).ok()?.as_01x_str().replace('x', "0"))
+        Some(self.execution_model(bv)?.as_01x_str().replace('x', "0"))
     }
 
     /// Big-endian bytes with zero padding in the most significant partial byte.
     pub fn solution_bytes(&self, bv: &BitVec) -> Option<Vec<u8>> {
-        let model = self.model(bv).ok()?;
+        let model = self.execution_model(bv)?;
         model
             .as_01x_str()
             .as_bytes()

@@ -570,3 +570,47 @@ fn wide_values_round_trip_in_both_byte_orders() {
         expected.reverse();
     }
 }
+
+#[test]
+fn scheduler_separates_unknown_unsat_and_truncated_states() {
+    use crate::{Incomplete, Radius, StateStatus, Value};
+    use boolector::option::BtorOption;
+    use std::time::Duration;
+
+    let mut radius = Radius::new("../tests/hello");
+    let mut state = radius.entry_state();
+    let x = state.bv("condition", 8);
+    state.assert_bv(&x._eq(&state.bvv(1, 8)));
+    state.set_break();
+    state
+        .solver
+        .btor
+        .set_opt(BtorOption::SolverTimeout(Some(Duration::ZERO)));
+    assert!(radius.run(state.clone(), 1).is_none());
+    assert_eq!(
+        radius.processor.incomplete[0].status,
+        StateStatus::Incomplete(Incomplete::Unknown)
+    );
+    assert_eq!(
+        state.solver.enumerate(&x).incomplete,
+        Some(Incomplete::Unknown)
+    );
+    let mut branch = state.clone();
+    assert!(!branch.check(&Value::Symbolic(x.clone(), 0)));
+    assert_eq!(branch.status, StateStatus::Incomplete(Incomplete::Unknown));
+    state.solver.btor.set_opt(BtorOption::SolverTimeout(None));
+    assert!(radius.run(state.clone(), 1).is_some());
+    assert!(radius.processor.incomplete.is_empty());
+    state.assert_bv(&x._eq(&state.bvv(2, 8)));
+    assert!(!state.is_sat());
+    assert_eq!(state.status, StateStatus::Unsat);
+    let mut limited = radius.entry_state();
+    limited.solver.eval_max = 0;
+    let addr = limited.bv("address", 64);
+    limited.memory_read_value(&Value::Symbolic(addr, 0), 1);
+    assert!(radius.run_all(limited).is_empty());
+    assert_eq!(
+        radius.processor.incomplete[0].status,
+        StateStatus::Incomplete(Incomplete::Limit)
+    );
+}

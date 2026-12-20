@@ -117,7 +117,9 @@ impl Memory {
 
     #[inline]
     pub fn free_sym(&mut self, addr: &Value, solver: &mut Solver) -> Value {
-        let address = solver.evalcon_to_u64(addr).unwrap();
+        let Some(address) = solver.evalcon_to_u64(addr) else {
+            return Value::default();
+        };
         self.free(&Value::Concrete(address, 0))
     }
 
@@ -248,7 +250,7 @@ impl Memory {
         match address {
             Value::Concrete(addr, _t) => self.read_value(*addr, len),
             Value::Symbolic(addr, t) => {
-                let addrs = solver.evaluate_many(addr);
+                let addrs = solver.execution_values(addr);
                 let mut value = Value::Symbolic(solver.bvv(0, 64), 0);
                 for a in addrs {
                     let read_val = self.read_value(a, len);
@@ -266,7 +268,7 @@ impl Memory {
         match address {
             Value::Concrete(addr, _t) => self.write_value(*addr, value, len),
             Value::Symbolic(addr, t) => {
-                let addrs = solver.evaluate_many(addr);
+                let addrs = solver.execution_values(addr);
                 for a in addrs {
                     let read_val = self.read_value(a, len);
                     let bv = solver.bvv(a, addr.get_width());
@@ -293,7 +295,10 @@ impl Memory {
                 data
             }
             Value::Symbolic(addr, t) => {
-                let addrs = solver.evaluate_many(addr);
+                let addrs = solver.execution_values(addr);
+                if addrs.is_empty() {
+                    return vec![Value::default(); len];
+                }
                 let mut values = Vec::with_capacity(256);
                 for a in addrs {
                     let mut read_vals = vec![Value::Concrete(0, 0); len];
@@ -336,7 +341,7 @@ impl Memory {
         let t = address.get_taint();
         match address {
             Value::Concrete(addr, _t) => addrs.push(*addr),
-            Value::Symbolic(addr, _t) => addrs.extend(solver.evaluate_many(addr)),
+            Value::Symbolic(addr, _t) => addrs.extend(solver.execution_values(addr)),
         };
 
         for addr in addrs {
@@ -562,10 +567,10 @@ impl Memory {
         solver.push();
         let data_u8 = data
             .iter()
-            .map(|d| solver.evalcon_to_u64(d).unwrap() as u8)
-            .collect();
+            .map(|d| solver.evalcon_to_u64(d).map(|n| n as u8))
+            .collect::<Option<Vec<_>>>();
         solver.pop();
-        data_u8
+        data_u8.unwrap_or_default()
     }
 
     //read utf8 string

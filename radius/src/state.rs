@@ -2,7 +2,7 @@ use crate::memory::{Memory, READ_CACHE};
 use crate::r2_api::{Endian, Information, R2Api};
 use crate::registers::Registers;
 use crate::sims::fs::SimFilesytem;
-use crate::solver::{BitVec, Solver};
+use crate::solver::{BitVec, Incomplete, QueryError, Solver, SolverResult};
 use crate::value::{byte_values, vc, Value};
 
 use std::cmp::Ordering;
@@ -105,6 +105,7 @@ pub enum StateStatus {
     Merge,
     PostMerge, // so we dont get caught in merge loop
     Unsat,
+    Incomplete(Incomplete),
     Inactive,
     Crash(u64, char),
     Exit,
@@ -708,7 +709,9 @@ impl State {
             if !inds.contains(&reg.value_index) {
                 inds.push(reg.value_index);
                 let rval = self.registers.values[reg.value_index].to_owned();
-                let r = self.solver.evalcon_to_u64(&rval).unwrap();
+                let Some(r) = self.solver.evalcon_to_u64(&rval) else {
+                    return;
+                };
                 self.r2api.set_register_value(&reg.reg_info.name, r);
             }
         }
@@ -716,12 +719,14 @@ impl State {
         let mut bvals = vec![Value::Concrete(0, 0); READ_CACHE];
         for addr in self.memory.addresses() {
             self.memory.read(addr, READ_CACHE, &mut bvals);
-            let bytes: Vec<u8> = bvals
+            let Some(bytes) = bvals
                 .iter()
-                .map(|bval| self.solver.evalcon_to_u64(bval).unwrap() as u8)
-                .collect();
-
-            self.r2api.write(addr, bytes.clone());
+                .map(|bval| self.solver.evalcon_to_u64(bval).map(|v| v as u8))
+                .collect::<Option<Vec<_>>>()
+            else {
+                return;
+            };
+            self.r2api.write(addr, bytes);
         }
 
         // TODO: evaluate files and write to real FS? maybe a bad idea
@@ -986,14 +991,34 @@ impl State {
         self.cond(&result.eq(&vc(0)), &vc(-1i64 as u64), &result)
     }
 
-    /// Check if this state is satisfiable and mark the state `Unsat` if not
-    pub fn is_sat(&mut self) -> bool {
-        if self.solver.is_sat() {
-            true
-        } else {
-            self.status = StateStatus::Unsat;
-            false
+    /// Update the execution status without treating an inconclusive check as a proof.
+    pub fn feasibility(&mut self) -> SolverResult {
+        if self.sync_failure() {
+            return match self.status {
+                StateStatus::Unsat => SolverResult::Unsat,
+                _ => SolverResult::Unknown,
+            };
         }
+        let result = self.solver.check();
+        match result {
+            SolverResult::Sat => {}
+            SolverResult::Unsat => self.status = StateStatus::Unsat,
+            SolverResult::Unknown => self.status = StateStatus::Incomplete(Incomplete::Unknown),
+        }
+        result
+    }
+
+    pub fn is_sat(&mut self) -> bool {
+        self.feasibility() == SolverResult::Sat
+    }
+
+    pub(crate) fn sync_failure(&mut self) -> bool {
+        match self.solver.failure() {
+            Some(QueryError::Unsat) => self.status = StateStatus::Unsat,
+            Some(QueryError::Incomplete(reason)) => self.status = StateStatus::Incomplete(reason),
+            None => return matches!(self.status, StateStatus::Unsat | StateStatus::Incomplete(_)),
+        }
+        true
     }
 
     /// Increment visit counter
@@ -1042,6 +1067,9 @@ impl State {
 
     pub fn check_crash(&mut self, addr: &Value, len: &Value, perm: char) -> bool {
         let length = self.solver.max_value(len);
+        if self.sync_failure() {
+            return true;
+        }
         match addr {
             Value::Concrete(address, _t) => {
                 let crash = !self.memory.check_permission(*address, length, perm);
@@ -1053,6 +1081,9 @@ impl State {
             Value::Symbolic(address, _t) => {
                 let min = self.solver.min(address);
                 let max = self.solver.max(address);
+                if self.sync_failure() {
+                    return true;
+                }
                 let min_crash = !self.memory.check_permission(min, length, perm);
                 let max_crash = !self.memory.check_permission(max, length, perm);
                 if min_crash {
@@ -1141,7 +1172,9 @@ impl State {
 
     /// Check the satisfiability of the given value
     pub fn check(&mut self, val: &Value) -> bool {
-        self.solver.check_sat(val)
+        let sat = self.solver.check_sat(val);
+        self.sync_failure();
+        sat
     }
 
     /// Get a conditional value
