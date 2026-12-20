@@ -838,7 +838,6 @@ impl Processor {
         self.steps += 1;
         state.visit();
 
-        let pc_allocs = 32;
         let pc_value = state.registers.get_pc();
 
         if let Some(pc_val) = pc_value.as_u64() {
@@ -872,17 +871,14 @@ impl Processor {
 
             if !self.lazy && !state.esil.pcs.is_empty() {
                 // testing sat without modelgen is a bit faster than evaluating
-                state.esil.pcs = state
-                    .esil
-                    .pcs
-                    .clone()
-                    .into_iter()
-                    .filter(|x| state.check(&new_pc.eq(&vc(*x))))
-                    .collect();
+                let mut pcs = mem::take(&mut state.esil.pcs);
+                pcs.retain(|pc| state.check(&new_pc.eq(&vc(*pc))));
+                state.esil.pcs = pcs;
             } else if state.esil.pcs.is_empty() {
-                let bps = self.breakpoints.clone();
-                state.esil.pcs = bps
-                    .into_iter()
+                state.esil.pcs = self
+                    .breakpoints
+                    .iter()
+                    .copied()
                     .filter(|bp| state.check(&new_pc.eq(&vc(*bp))))
                     .collect();
 
@@ -903,35 +899,27 @@ impl Processor {
             return vec![];
         }
         if state.esil.pcs.len() > 1 || new_pc.as_u64().is_none() {
-            let mut states: Vec<State> = Vec::with_capacity(pc_allocs);
-
-            // this function is kind of a mess this should be refactored
-            if state.esil.pcs.is_empty() && new_pc.as_u64().is_none() {
+            let Some((&last, rest)) = state.esil.pcs.split_last() else {
                 state.set_inactive();
-                return states;
-            }
-
-            let last = state.esil.pcs.len() - 1;
-            for new_pc_val in &state.esil.pcs[..last] {
-                let mut new_state = state.clone();
-                if let Some(pc_val) = new_pc.as_bv() {
-                    let a = pc_val._eq(&new_state.bvv(*new_pc_val, pc_val.get_width()));
-                    new_state.solver.assert_bv(&a);
+                return vec![];
+            };
+            let bits = new_pc.as_bv();
+            let set_pc = |target: &mut State, pc| {
+                if let Some(bv) = &bits {
+                    target.assert_bv(&bv._eq(&target.bvv(pc, bv.get_width())));
                 }
-                new_state.registers.set_pc(Value::Concrete(*new_pc_val, 0));
-                states.push(new_state);
+                target.registers.set_pc(vc(pc));
+            };
+            let mut states = Vec::with_capacity(rest.len());
+            for &pc in rest {
+                let mut branch = state.clone();
+                set_pc(&mut branch, pc);
+                states.push(branch);
             }
-
-            let new_pc_val = state.esil.pcs[last];
-            if let Some(pc_val) = new_pc.as_bv() {
-                let pc_bv = pc_val;
-                let a = pc_bv._eq(&state.bvv(new_pc_val, pc_bv.get_width()));
-                state.solver.assert_bv(&a);
-            }
-            state.registers.set_pc(Value::Concrete(new_pc_val, 0));
+            set_pc(state, last);
             states
         } else if self.selfmodify {
-            let mut states: Vec<State> = Vec::with_capacity(pc_allocs);
+            let mut states = Vec::new();
 
             // this is bad, 8 bytes is not enough, but this is what it is for now
             let mem = state.memory_read_value(&new_pc, 8);
