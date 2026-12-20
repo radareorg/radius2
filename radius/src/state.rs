@@ -224,43 +224,36 @@ impl State {
     pub fn duplicate(&mut self) -> Self {
         let solver = self.solver.duplicate();
 
+        let translate = |values: &mut [Value]| {
+            for value in values {
+                if value.is_symbolic() {
+                    *value = solver.translate_value(value);
+                }
+            }
+        };
         let mut registers = self.registers.clone();
         registers.solver = solver.clone();
-        registers.values = registers
-            .values
-            .iter()
-            .map(|r| solver.translate_value(r))
-            .collect();
+        translate(&mut registers.values);
 
         let mut memory = self.memory.clone();
         memory.solver = solver.clone();
-
-        let addrs = memory.addresses();
-        for addr in addrs {
-            let values = memory.mem.remove(&addr).unwrap();
-            memory.mem.insert(
-                addr,
-                values.iter().map(|v| solver.translate_value(v)).collect(),
-            );
+        for page in memory.mem.values_mut() {
+            translate(page);
         }
 
-        let mut context = HashMap::new();
-        for key in self.context.keys() {
-            let values = self.context.get(key).unwrap();
-            let new_values = values.iter().map(|v| solver.translate_value(v)).collect();
-
-            context.insert(key.to_owned(), new_values);
+        let mut context = self.context.clone();
+        for values in context.values_mut() {
+            translate(values);
         }
 
         let mut filesystem = self.filesystem.clone();
-        for f in &mut filesystem.files {
-            let content = f.content.clone();
-            f.content = content.iter().map(|v| solver.translate_value(v)).collect();
+        for file in &mut filesystem.files {
+            translate(&mut file.content);
         }
 
         let esil_state = EsilState {
             mode: ExecMode::Uncon,
-            prev_pc: self.esil.prev_pc.clone(),
+            prev_pc: solver.translate_value(&self.esil.prev_pc),
             previous: vc(0),
             current: vc(0),
             last_sz: 64,

@@ -654,3 +654,34 @@ fn arithmetic_wraps_at_operand_width_and_combines_taint() {
     assert_eq!(full + one.clone(), Value::Concrete(0, 3));
     assert_eq!(Value::Concrete(0, 1) - one, Value::Concrete(u64::MAX, 3));
 }
+
+#[test]
+fn duplicate_translates_symbolic_storage_into_an_independent_solver() {
+    use crate::{vc, Radius, Value};
+    let mut state = Radius::new("../tests/hello").entry_state();
+    let x = state.bv("stored", 64);
+    let value = Value::Symbolic(x.clone(), 7);
+    state.registers.set("rax", value.clone());
+    state.memory.mem.insert(0x1000, vec![value.clone(), vc(8)]);
+    state.context.insert("key".into(), vec![value.clone()]);
+    state.filesystem.fill(0, std::slice::from_ref(&value));
+    state.esil.prev_pc = value;
+    let mut copy = state.duplicate();
+    let y = copy.solver.translate(&x).unwrap();
+    copy.assert_bv(&y._eq(&copy.bvv(9, 64)));
+    state.assert_bv(&x._eq(&state.bvv(3, 64)));
+    for v in [
+        &copy.registers.get("rax"),
+        &copy.memory.mem[&0x1000][0],
+        &copy.context["key"][0],
+        &copy.filesystem.files[0].content[0],
+        &copy.esil.prev_pc,
+    ] {
+        assert_eq!(copy.solver.eval(v), Some(Value::Concrete(9, 7)));
+    }
+    assert_eq!(copy.memory.mem[&0x1000][1], vc(8));
+    assert_eq!(
+        state.solver.eval(&state.esil.prev_pc),
+        Some(Value::Concrete(3, 7))
+    );
+}
