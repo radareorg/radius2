@@ -59,60 +59,39 @@ fn rot_args(a: u64, b: u64, sz: u32) -> (u64, u64) {
     (a & rot_mask(sz), b & (sz as u64 - 1))
 }
 
-macro_rules! binary_ops {
-    ($self:expr, $rhs:expr, $method:ident, $op:tt) => {
-        match ($self, $rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                Value::Concrete(*a $op *b, *t1 | *t2)
-            },
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(a, *b, a.get_width());
-                Value::Symbolic(a.$method(&bv), *t1 | *t2)
-            },
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(b, *a, b.get_width());
-                Value::Symbolic(bv.$method(&b), *t1 | *t2)
-            },
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                let width_diff = a.get_width() as i32 - b.get_width() as i32;
-                match width_diff.cmp(&0) {
-                    Ordering::Equal => Value::Symbolic(a.$method(&b), *t1 | *t2),
-                    Ordering::Greater => Value::Symbolic(a.$method(&b.uext(width_diff as u32)), *t1 | *t2),
-                    Ordering::Less => Value::Symbolic(a.uext((-width_diff) as u32).$method(&b), *t1 | *t2)
+impl Value {
+    // Concrete operands take the symbolic operand's width. For two symbolic
+    // operands, extend only the narrower one, keeping operand order intact.
+    #[inline]
+    fn binary(
+        &self,
+        rhs: &Value,
+        extend: fn(&BitVec, u32) -> BitVec,
+        concrete: impl FnOnce(u64, u64) -> u64,
+        symbolic: impl FnOnce(&BitVec, &BitVec) -> BitVec,
+    ) -> Value {
+        let taint = self.get_taint() | rhs.get_taint();
+        let result = match (self, rhs) {
+            (Self::Concrete(a, _), Self::Concrete(b, _)) => {
+                return Self::Concrete(concrete(*a, *b), taint)
+            }
+            (Self::Symbolic(a, _), Self::Concrete(b, _)) => {
+                symbolic(a, &make_bv(a, *b, a.get_width()))
+            }
+            (Self::Concrete(a, _), Self::Symbolic(b, _)) => {
+                symbolic(&make_bv(b, *a, b.get_width()), b)
+            }
+            (Self::Symbolic(a, _), Self::Symbolic(b, _)) => {
+                let (left, right) = (a.get_width(), b.get_width());
+                match left.cmp(&right) {
+                    Ordering::Equal => symbolic(a, b),
+                    Ordering::Greater => symbolic(a, &extend(b, left - right)),
+                    Ordering::Less => symbolic(&extend(a, right - left), b),
                 }
             }
-        }
-    };
-}
-
-macro_rules! wrapping_binary_ops {
-    ($self:expr, $rhs:expr, $method:ident, $wrapping:ident) => {
-        match ($self, $rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                Value::Concrete(a.$wrapping(*b), *t1 | *t2)
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(a, *b, a.get_width());
-                Value::Symbolic(a.$method(&bv), *t1 | *t2)
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(b, *a, b.get_width());
-                Value::Symbolic(bv.$method(&b), *t1 | *t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                let width_diff = a.get_width() as i32 - b.get_width() as i32;
-                match width_diff.cmp(&0) {
-                    Ordering::Equal => Value::Symbolic(a.$method(&b), *t1 | *t2),
-                    Ordering::Greater => {
-                        Value::Symbolic(a.$method(&b.uext(width_diff as u32)), *t1 | *t2)
-                    }
-                    Ordering::Less => {
-                        Value::Symbolic(a.uext((-width_diff) as u32).$method(&b), *t1 | *t2)
-                    }
-                }
-            }
-        }
-    };
+        };
+        Self::Symbolic(result, taint)
+    }
 }
 
 impl ops::Add<Value> for Value {
@@ -120,7 +99,7 @@ impl ops::Add<Value> for Value {
 
     #[inline]
     fn add(self, rhs: Value) -> Value {
-        wrapping_binary_ops!(&self, &rhs, add, wrapping_add)
+        Value::add(&self, &rhs)
     }
 }
 
@@ -129,7 +108,7 @@ impl ops::Sub<Value> for Value {
 
     #[inline]
     fn sub(self, rhs: Value) -> Value {
-        wrapping_binary_ops!(&self, &rhs, sub, wrapping_sub)
+        Value::sub(&self, &rhs)
     }
 }
 
@@ -138,7 +117,7 @@ impl ops::Mul<Value> for Value {
 
     #[inline]
     fn mul(self, rhs: Value) -> Value {
-        wrapping_binary_ops!(&self, &rhs, mul, wrapping_mul)
+        Value::mul(&self, &rhs)
     }
 }
 
@@ -147,34 +126,7 @@ impl ops::Div<Value> for Value {
 
     #[inline]
     fn div(self, rhs: Value) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                // boolector makes /0 always -1 so
-                if b != 0 {
-                    Value::Concrete(a.wrapping_div(b), t1 | t2)
-                } else {
-                    Value::Concrete(-1i64 as u64, t1 | t2)
-                }
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(&a, b, a.get_width());
-                Value::Symbolic(a.udiv(&bv), t1 | t2)
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(&b, a, b.get_width());
-                Value::Symbolic(bv.udiv(&b), t1 | t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                let width_diff = a.get_width() as i32 - b.get_width() as i32;
-                match width_diff.cmp(&0) {
-                    Ordering::Equal => Value::Symbolic(a.udiv(&b), t1 | t2),
-                    Ordering::Greater => {
-                        Value::Symbolic(a.udiv(&b.uext(width_diff as u32)), t1 | t2)
-                    }
-                    Ordering::Less => Value::Symbolic(a.uext(-width_diff as u32).udiv(&b), t1 | t2),
-                }
-            }
-        }
+        Value::div(&self, &rhs)
     }
 }
 
@@ -183,33 +135,7 @@ impl ops::Rem<Value> for Value {
 
     #[inline]
     fn rem(self, rhs: Value) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                if b != 0 {
-                    Value::Concrete(a.wrapping_rem(b), t1 | t2)
-                } else {
-                    Value::Concrete(a, t1 | t2)
-                }
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(&a, b, a.get_width());
-                Value::Symbolic(a.urem(&bv), t1 | t2)
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(&b, a, b.get_width());
-                Value::Symbolic(bv.urem(&b), t1 | t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                let width_diff = a.get_width() as i32 - b.get_width() as i32;
-                match width_diff.cmp(&0) {
-                    Ordering::Equal => Value::Symbolic(a.urem(&b), t1 | t2),
-                    Ordering::Greater => {
-                        Value::Symbolic(a.urem(&b.uext(width_diff as u32)), t1 | t2)
-                    }
-                    Ordering::Less => Value::Symbolic(a.uext(-width_diff as u32).urem(&b), t1 | t2),
-                }
-            }
-        }
+        Value::rem(&self, &rhs)
     }
 }
 
@@ -218,7 +144,7 @@ impl ops::BitAnd<Value> for Value {
 
     #[inline]
     fn bitand(self, rhs: Value) -> Value {
-        binary_ops!(&self, &rhs, and, &)
+        Value::and(&self, &rhs)
     }
 }
 
@@ -227,41 +153,20 @@ impl ops::BitOr<Value> for Value {
 
     #[inline]
     fn bitor(self, rhs: Value) -> Value {
-        binary_ops!(&self, &rhs, or, |)
+        Value::or(&self, &rhs)
     }
 }
 
 impl ops::BitXor<Value> for Value {
     type Output = Value;
 
-    // ok here we could clear taint if a == b since this is used to zero regs
-    // idk if this is actually a good idea or not. but something needs to be done
-    // to stop wild overtainting
     #[inline]
     fn bitxor(self, rhs: Value) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                Value::Concrete(a ^ b, (t1 | t2) * ((a != b || t1 != t2) as u64))
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(&a, b, a.get_width());
-                Value::Symbolic(a.xor(&bv), t1 | t2)
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(&b, a, b.get_width());
-                Value::Symbolic(bv.xor(&b), t1 | t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                let width_diff = a.get_width() as i32 - b.get_width() as i32;
-                match width_diff.cmp(&0) {
-                    Ordering::Equal => Value::Symbolic(a.xor(&b), t1 | t2),
-                    Ordering::Greater => {
-                        Value::Symbolic(a.xor(&b.uext(width_diff as u32)), t1 | t2)
-                    }
-                    Ordering::Less => Value::Symbolic(a.uext(-width_diff as u32).xor(&b), t1 | t2),
-                }
-            }
+        // XOR of identical concrete values clears their common taint.
+        if self.is_concrete() && self == rhs {
+            return vc(0);
         }
+        Value::xor(&self, &rhs)
     }
 }
 
@@ -495,31 +400,7 @@ impl Value {
     // get whether values are equivalent
     #[inline]
     pub fn eq(&self, rhs: &Value) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                Value::Concrete((*a == *b) as u64, *t1 | *t2)
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(a, *b, a.get_width());
-                Value::Symbolic(a._eq(&bv), *t1 | *t2)
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(b, *a, b.get_width());
-                Value::Symbolic(bv._eq(b), *t1 | *t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                let width_diff = a.get_width() as i32 - b.get_width() as i32;
-                match width_diff.cmp(&0) {
-                    Ordering::Equal => Value::Symbolic(a._eq(b), *t1 | *t2),
-                    Ordering::Greater => {
-                        Value::Symbolic(a._eq(&b.uext(width_diff as u32)), *t1 | *t2)
-                    }
-                    Ordering::Less => {
-                        Value::Symbolic(b._eq(&a.uext(-width_diff as u32)), *t1 | *t2)
-                    }
-                }
-            }
-        }
+        self.binary(rhs, BitVec::uext, |a, b| u64::from(a == b), BitVec::_eq)
     }
 
     // check if values are *identical*
@@ -585,31 +466,7 @@ impl Value {
 
     #[inline]
     pub fn ult(&self, rhs: &Value) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                Value::Concrete((*a < *b) as u64, *t1 | *t2)
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(a, *b, a.get_width());
-                Value::Symbolic(a.ult(&bv), *t1 | *t2)
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(b, *a, b.get_width());
-                Value::Symbolic(bv.ult(b), *t1 | *t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                let width_diff = a.get_width() as i32 - b.get_width() as i32;
-                match width_diff.cmp(&0) {
-                    Ordering::Equal => Value::Symbolic(a.ult(b), *t1 | *t2),
-                    Ordering::Greater => {
-                        Value::Symbolic(a.ult(&b.uext(width_diff as u32)), *t1 | *t2)
-                    }
-                    Ordering::Less => {
-                        Value::Symbolic(a.uext((-width_diff) as u32).ult(b), *t1 | *t2)
-                    }
-                }
-            }
-        }
+        self.binary(rhs, BitVec::uext, |a, b| u64::from(a < b), BitVec::ult)
     }
 
     #[inline]
@@ -762,42 +619,52 @@ impl Value {
 
     #[inline]
     pub fn add(&self, rhs: &Value) -> Value {
-        wrapping_binary_ops!(self, rhs, add, wrapping_add)
+        self.binary(rhs, BitVec::uext, u64::wrapping_add, BitVec::add)
     }
 
     #[inline]
     pub fn sub(&self, rhs: &Value) -> Value {
-        wrapping_binary_ops!(self, rhs, sub, wrapping_sub)
+        self.binary(rhs, BitVec::uext, u64::wrapping_sub, BitVec::sub)
     }
 
     #[inline]
     pub fn mul(&self, rhs: &Value) -> Value {
-        wrapping_binary_ops!(self, rhs, mul, wrapping_mul)
+        self.binary(rhs, BitVec::uext, u64::wrapping_mul, BitVec::mul)
     }
 
     #[inline]
     pub fn div(&self, rhs: &Value) -> Value {
-        wrapping_binary_ops!(self, rhs, udiv, wrapping_div)
+        self.binary(
+            rhs,
+            BitVec::uext,
+            |a, b| a.checked_div(b).unwrap_or(u64::MAX),
+            BitVec::udiv,
+        )
     }
 
     #[inline]
     pub fn rem(&self, rhs: &Value) -> Value {
-        wrapping_binary_ops!(self, rhs, urem, wrapping_rem)
+        self.binary(
+            rhs,
+            BitVec::uext,
+            |a, b| a.checked_rem(b).unwrap_or(a),
+            BitVec::urem,
+        )
     }
 
     #[inline]
     pub fn and(&self, rhs: &Value) -> Value {
-        binary_ops!(self, rhs, and, &)
+        self.binary(rhs, BitVec::uext, |a, b| a & b, BitVec::and)
     }
 
     #[inline]
     pub fn or(&self, rhs: &Value) -> Value {
-        binary_ops!(self, rhs, or, |)
+        self.binary(rhs, BitVec::uext, |a, b| a | b, BitVec::or)
     }
 
     #[inline]
     pub fn xor(&self, rhs: &Value) -> Value {
-        binary_ops!(self, rhs, xor, ^)
+        self.binary(rhs, BitVec::uext, |a, b| a ^ b, BitVec::xor)
     }
 
     #[inline]

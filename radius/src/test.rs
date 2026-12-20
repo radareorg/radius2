@@ -685,3 +685,21 @@ fn duplicate_translates_symbolic_storage_into_an_independent_solver() {
         Some(Value::Concrete(3, 7))
     );
 }
+
+#[test]
+fn unsigned_operations_keep_operand_order_width_and_taint() {
+    use crate::{solver::Solver, vc, Value};
+    let solver = Solver::default();
+    let a = Value::Symbolic(solver.bvv(255, 8), 1);
+    let b = Value::Symbolic(solver.bvv(256, 16), 2);
+    assert_eq!(solver.eval(&a.ult(&b)), Some(Value::Concrete(1, 3)));
+    assert_eq!(solver.eval(&b.sub(&a)), Some(Value::Concrete(1, 3)));
+    assert_eq!(solver.eval(&a.sub(&b)), Some(Value::Concrete(65535, 3)));
+    assert_eq!(solver.eval(&vc(1).sub(&a)), Some(Value::Concrete(2, 1)));
+    assert_eq!(solver.eval(&a.div(&vc(0))), Some(Value::Concrete(255, 1)));
+    assert_eq!(vc(3).div(&vc(0)), vc(u64::MAX));
+    assert_eq!(vc(3).rem(&vc(0)), vc(3));
+    let tagged = Value::Concrete(5, 1);
+    assert_eq!(tagged.clone() ^ tagged.clone(), vc(0));
+    assert_eq!(tagged.xor(&tagged), Value::Concrete(0, 1));
+}
