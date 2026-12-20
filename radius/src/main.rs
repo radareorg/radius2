@@ -1,6 +1,6 @@
-use crate::processor::Word;
-use crate::r2_api::hex_encode;
-use crate::radius::{Radius, RadiusOption, RunMode};
+use radius2::processor::Word;
+use radius2::r2_api::hex_encode;
+use radius2::radius::{Radius, RadiusOption, RunMode};
 use boolector::BV;
 use clap::{App, Arg};
 use colored::*;
@@ -8,8 +8,8 @@ use std::path::Path;
 use std::time::Instant;
 use std::{fs, process};
 
-use crate::state::StateStatus;
-use crate::value::{Value, vc};
+use radius2::state::StateStatus;
+use radius2::value::{Value, vc};
 
 use std::collections::{HashSet, HashMap};
 use std::ascii::escape_default;
@@ -20,17 +20,7 @@ use std::str;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
-pub mod memory;
-pub mod operations;
-pub mod processor;
-pub mod r2_api;
-pub mod radius;
-pub mod registers;
-pub mod sims;
-pub mod solver;
 mod smt;
-pub mod state;
-pub mod value;
 
 macro_rules! occurs {
     ($m:expr, $s:expr) => {
