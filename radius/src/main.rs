@@ -5,7 +5,7 @@ use radius2::processor::Word;
 use radius2::r2_api::hex_encode;
 use radius2::radius::{Radius, RadiusOption, RunMode};
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use std::{fs, process};
 
 use radius2::state::StateStatus;
@@ -59,6 +59,25 @@ pub struct JsonOutput {
     pub stderr: String,
 }
 
+fn require_complete(state: &radius2::State, json: bool) {
+    let Some(reason) = state.incomplete_reason() else {
+        return;
+    };
+    let reason = match reason {
+        radius2::Incomplete::Unknown => "solver_unknown",
+        radius2::Incomplete::Limit => "enumeration_limit",
+        radius2::Incomplete::Width(_) => "unsupported_width",
+    };
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"status":"unknown", "reason":reason})
+        );
+    }
+    eprintln!("radius2: incomplete execution ({reason})");
+    process::exit(3);
+}
+
 fn main() {
     let matches = App::new("radius2")
         .global_settings(&[clap::AppSettings::ColoredHelp])
@@ -71,6 +90,17 @@ fn main() {
                 .long("solve")
                 .conflicts_with("path")
                 .help("Solve QF_BV queries from stdin and print JSON results"),
+        )
+        .arg(
+            Arg::with_name("solver_timeout")
+                .long("solver-timeout-ms")
+                .value_name("MS")
+                .validator(|s| {
+                    s.parse::<u64>()
+                        .map(|_| ())
+                        .map_err(|_| "expected unsigned milliseconds".to_owned())
+                })
+                .help("Timeout per SAT check in milliseconds (0 returns unknown immediately)"),
         )
         .arg(
             Arg::with_name("path")
@@ -345,8 +375,11 @@ fn main() {
         )
         .get_matches();
 
+    let timeout = matches
+        .value_of("solver_timeout")
+        .map(|s| Duration::from_millis(s.parse().unwrap()));
     if matches.is_present("solve") {
-        if let Err(message) = smt::run() {
+        if let Err(message) = smt::run(timeout.unwrap_or(Duration::from_secs(10))) {
             eprintln!("radius2 --solve: {}", message);
             process::exit(2);
         }
@@ -383,6 +416,10 @@ fn main() {
         RadiusOption::LoadLibs(!libpaths.is_empty()),
         RadiusOption::LoadPlugins(plugins),
     ];
+
+    if let Some(timeout) = timeout {
+        options.push(RadiusOption::SolverTimeout(timeout));
+    }
 
     for lib in libpaths {
         options.push(RadiusOption::LibPath(lib.to_owned()));
@@ -677,11 +714,12 @@ fn main() {
     }
 
     if profile {
-        println!("init time:\t{}", start.elapsed().as_micros());
+        eprintln!("init time:\t{}", start.elapsed().as_micros());
     }
     // run the thing
     let run_start = Instant::now();
 
+    require_complete(&state, do_json);
     if !fuzz {
         let result = if !occurs!(matches, "merge_all") {
             radius.run(state, threads)
@@ -700,10 +738,13 @@ fn main() {
             }
         };
 
+        if let Some(state) = radius.incomplete_states().first() {
+            require_complete(state, do_json);
+        }
         if profile {
             let usecs = run_start.elapsed().as_micros();
             let steps = radius.get_steps();
-            println!(
+            eprintln!(
                 "run time:\t{}\ninstructions:\t{}\ninstr/usec:\t{:0.6}",
                 usecs,
                 steps,
@@ -765,6 +806,7 @@ fn main() {
             for eval in evals {
                 radius.processor.parse_expression(&mut end_state, eval);
             }
+            require_complete(&end_state, do_json);
             let solve_start = Instant::now();
 
             if !do_json {
@@ -777,6 +819,7 @@ fn main() {
                         .solver
                         .hex_solution(&bv)
                         .unwrap_or_else(|| "unsat".into());
+                    require_complete(&end_state, do_json);
                     json_out.symbols.insert(symbol.to_owned(), hex);
                     continue;
                 }
@@ -790,6 +833,7 @@ fn main() {
                         .hex_solution(&bv)
                         .map(|hex| format!("0x{hex}"))
                 };
+                require_complete(&end_state, do_json);
                 match display {
                     Some(text) => println!("  {} : {}", symbol.green(), text),
                     None => println!("  {} : no satisfiable value", symbol.red()),
@@ -800,7 +844,7 @@ fn main() {
             };
 
             if profile {
-                println!("solve time:\t{}", solve_start.elapsed().as_micros());
+                eprintln!("solve time:\t{}", solve_start.elapsed().as_micros());
             }
 
             for (name, fd, color, destination) in [
@@ -809,6 +853,7 @@ fn main() {
             ] {
                 if occurs!(matches, name) {
                     let text = show(&end_state.dump_file_bytes(fd), false);
+                    require_complete(&end_state, do_json);
                     if do_json {
                         *destination = text;
                     } else {
@@ -845,6 +890,9 @@ fn main() {
             let tn = radius.processor.instructions[&cpc].instruction.type_num;
 
             let new_states = radius.processor.run(s, RunMode::Step);
+            if let Some(state) = radius.incomplete_states().first() {
+                require_complete(state, do_json);
+            }
 
             for mut new_state in new_states {
                 let pc = new_state.registers.get_pc().as_u64().unwrap();
@@ -860,7 +908,9 @@ fn main() {
                     for symbol in symbol_map.keys() {
                         let val = new_state.translate(&symbol_map[symbol]).unwrap();
 
-                        if let Some(bytes) = new_state.evaluate_bytes_bv(&val) {
+                        let bytes = new_state.evaluate_bytes_bv(&val);
+                        require_complete(&new_state, do_json);
+                        if let Some(bytes) = bytes {
                             if !solutions.contains(&bytes) {
                                 let c = file_counts[symbol];
                                 let filename = &format!("{}{:04}", symbol, c);
@@ -880,7 +930,7 @@ fn main() {
         if profile {
             let usecs = run_start.elapsed().as_micros();
             let steps = radius.get_steps();
-            println!(
+            eprintln!(
                 "run time:\t{}\ninstructions:\t{}\ninstr/usec:\t{:0.6}\ngenerated:\t{}",
                 usecs,
                 steps,
@@ -891,7 +941,7 @@ fn main() {
     }
 
     if profile {
-        println!("total time:\t{}", start.elapsed().as_micros());
+        eprintln!("total time:\t{}", start.elapsed().as_micros());
     }
 
     radius.close();

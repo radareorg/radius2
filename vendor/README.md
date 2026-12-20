@@ -22,7 +22,7 @@ Use a workspace build or `cargo install --locked --path radius` for these change
 | --- | --- | --- |
 | [boolector](boolector/LICENSE) | boolector 0.4.3, imported in 9a67eee | Rust API with Windows, timeout and bit-vector fixes |
 | [boolector-sys](boolector-sys/LICENSE) | boolector-sys 0.7.2, revision `00d1fd4f61aa28fa90b82dc04200e1eb7348dc52` | Rust declarations and generated bindings with a portable callback layout test |
-| [Boolector](boolector-sys/boolector/COPYING) | 3.2.2 from the same crate | C library and headers with a local btorconfig.h |
+| [Boolector](boolector-sys/boolector/COPYING) | 3.2.2 from the same crate | C library and headers with a local btorconfig.h and a per-query termination reset in btorcore.c |
 | [Lingeling](boolector-sys/lingeling/COPYING) | arminbiere/lingeling `7d5db72420b95ab356c98ca7f7a4681ed2c59c70` | Library sources and local build identification headers |
 | [Btor2Tools](boolector-sys/btor2tools/LICENSE.txt) | boolector/btor2tools `1df768d75adfb13a8f922f5ffdd1d58e80cb1cc2` | BTOR2 parser and utility headers |
 

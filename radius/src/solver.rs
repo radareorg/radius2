@@ -77,6 +77,11 @@ impl Solver {
         }
     }
 
+    /// Configure each native SAT call. Clones sharing a Btor share this setting.
+    pub fn set_timeout(&self, timeout: Option<std::time::Duration>) {
+        self.btor.set_opt(BtorOption::SolverTimeout(timeout));
+    }
+
     pub fn duplicate(&self) -> Self {
         let btor = Arc::new(self.btor.duplicate());
 

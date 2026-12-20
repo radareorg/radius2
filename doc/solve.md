@@ -39,6 +39,21 @@ any process error, missing response or unknown result as inconclusive.
 A proof requires checking that the assumptions alone are satisfiable and
 that adding a violation makes them unsatisfiable.
 
+## Time limits
+
+Use `--solver-timeout-ms MS` to set the budget for each SAT check in
+milliseconds. The limit is cooperative. It excludes parsing and does not
+bound total execution time. Zero immediately returns `unknown`, including
+for trivial formulas. Each query after a reset uses the same budget.
+
+Standalone `--solve` keeps its default of 10 seconds per query and reports
+`unknown` in the normal JSON stream. Target execution has no timeout by
+default. If a target run encounters an inconclusive solver result, an
+incomplete address enumeration, or an unsupported scalar width, it exits
+with code 3. With `-j` it prints an object such as
+`{"status":"unknown","reason":"solver_unknown"}`. Other reasons are
+`enumeration_limit` and `unsupported_width`. Profiling goes to stderr.
+
 ## Accepted syntax
 
 - Use `declare-const` and zero-argument `define-fun` for `(_ BitVec N)`

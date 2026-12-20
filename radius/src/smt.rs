@@ -19,10 +19,10 @@ struct Query<'a> {
 }
 
 impl<'a> Query<'a> {
-    fn new(tokens: std::str::SplitWhitespace<'a>) -> Self {
+    fn new(tokens: std::str::SplitWhitespace<'a>, timeout: Duration) -> Self {
         let solver = Rc::new(Btor::new());
         solver.set_opt(BtorOption::ModelGen(ModelGen::All));
-        solver.set_opt(BtorOption::SolverTimeout(Some(Duration::from_secs(10))));
+        solver.set_opt(BtorOption::SolverTimeout(Some(timeout)));
         Self {
             tokens,
             solver,
@@ -227,7 +227,7 @@ impl<'a> Query<'a> {
     }
 }
 
-fn solve(input: &str) -> Result<Vec<Value>> {
+fn solve_with_timeout(input: &str, timeout: Duration) -> Result<Vec<Value>> {
     let source = input
         .lines()
         .map(|line| line.split(';').next().unwrap_or(""))
@@ -238,7 +238,7 @@ fn solve(input: &str) -> Result<Vec<Value>> {
     let mut tokens = source.split_whitespace();
     let mut results = vec![];
     loop {
-        let mut query = Query::new(tokens);
+        let mut query = Query::new(tokens, timeout);
         results.push(query.check()?);
         if query.tokens.clone().next().is_none() {
             break;
@@ -254,12 +254,12 @@ fn solve(input: &str) -> Result<Vec<Value>> {
     Ok(results)
 }
 
-pub fn run() -> Result<()> {
+pub fn run(timeout: Duration) -> Result<()> {
     let mut input = String::new();
     io::stdin()
         .read_to_string(&mut input)
         .map_err(|e| e.to_string())?;
-    for result in solve(&input)? {
+    for result in solve_with_timeout(&input, timeout)? {
         println!("{}", result);
     }
     Ok(())
@@ -268,6 +268,10 @@ pub fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn solve(input: &str) -> Result<Vec<Value>> {
+        solve_with_timeout(input, Duration::from_secs(10))
+    }
 
     #[test]
     fn exact_model_and_fresh_solver_after_reset() {

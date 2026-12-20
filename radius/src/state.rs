@@ -1012,6 +1012,16 @@ impl State {
         self.feasibility() == SolverResult::Sat
     }
 
+    pub fn incomplete_reason(&self) -> Option<Incomplete> {
+        match self.status {
+            StateStatus::Incomplete(reason) => Some(reason),
+            _ => match self.solver.failure() {
+                Some(QueryError::Incomplete(reason)) => Some(reason),
+                _ => None,
+            },
+        }
+    }
+
     pub(crate) fn sync_failure(&mut self) -> bool {
         match self.solver.failure() {
             Some(QueryError::Unsat) => self.status = StateStatus::Unsat,

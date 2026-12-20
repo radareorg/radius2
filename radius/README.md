@@ -66,6 +66,24 @@ fn main() {
 }
 ```
 
+### Solver outcomes
+
+Use `RadiusOption::SolverTimeout(Duration::from_millis(500))` to set a
+per-check timeout for new states. Call `state.solver.set_timeout(None)`
+to disable the timeout on a shared solver. After `run` or `run_all`, inspect
+`radius.incomplete_states()` for diagnostic snapshots from the latest run.
+They can be partway through an instruction. Retry from a saved initial
+state. Only `StateStatus::Unsat` certifies infeasibility.
+
+Use `solver.check()` or `solver.check_with(&condition)` for the three
+outcomes `Sat`, `Unsat` and `Unknown`. Prefer `try_min` and `try_max` over
+the legacy scalar methods, which return zero and record failures in
+`solver.failure()`. Use `solver.enumerate(&bits)` to check completeness
+before using a list of values. Enumeration leaves constraints unchanged.
+Call `solver.assert_in(&bits, &values)` to explicitly restrict a path.
+Scalar queries require at most 64 bits. For wider terms use `model` or
+`solution_bytes`. Select a slice explicitly when only some bits are needed.
+
 ### radius2 CLI tool
 
 radius2 can also be installed from crates.io and easily included in packages. radius2 also has a CLI tool that can be installed with `cargo install radius2`

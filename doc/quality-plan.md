@@ -6,7 +6,9 @@ Start with solver correctness. A caller needs to know whether a result is comple
 
 Phase 1 consolidated the CLI and library modules, ESIL stack conversion, JSON decoding and output formatting. Finished states move out of the scheduler without cloning. CI checks formatting and runs strict Clippy for the workspace with Rust 1.100.1. Two local lint expectations preserve the positional `Processor::new` constructor and the public `R2Api::r2p` handle. Revisit these when changing the public API.
 
-The [solver stack](../vendor/README.md) now builds from local workspace members. Both crates have strict Clippy coverage. The clone callback, unsigned extension and checked conversions have regression tests. Radius2 shares model extraction across scalar, byte and string queries. The new `Solver::model` reports inconclusive results separately. The legacy Boolean checks and scheduler still need the wider outcome migration.
+The [solver stack](../vendor/README.md) now builds from local workspace members. Both crates have strict Clippy coverage. The clone callback, unsigned extension and checked conversions have regression tests. Radius2 shares model extraction across scalar, byte and string queries. The new `Solver::model` reports inconclusive results separately.
+
+Phase 2 added three-way feasibility checks, explicit enumeration limits and checked unsigned bounds. The scheduler retains incomplete states for diagnostics. See [solver outcomes](../radius/README.md#solver-outcomes) and [time limits](solve.md#time-limits) for the library and CLI contracts.
 
 The measurements and source locations below refer to the original review. Use the maintenance guide for current build commands.
 

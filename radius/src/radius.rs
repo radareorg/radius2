@@ -6,6 +6,7 @@ use crate::state::State;
 use crate::value::{vc, Value};
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RadiusOption {
@@ -33,6 +34,8 @@ pub enum RadiusOption {
     AutoMerge(bool),
     /// Maximum values to evaluate for sym PCs
     EvalMax(usize),
+    /// Per-check solver timeout for newly created states.
+    SolverTimeout(Duration),
     /// Radare2 argument, must be static
     R2Argument(&'static str),
     /// Handle self-modifying code (poorly)
@@ -66,6 +69,7 @@ pub struct Radius {
     pub processor: Processor,
     /// Max number of symbolic PC evaluations
     pub eval_max: usize,
+    pub solver_timeout: Option<Duration>,
     /// Check memory permissions
     pub check: bool,
     /// Print out disassembly of executed instructions
@@ -105,12 +109,15 @@ impl Radius {
     pub fn new_with_options<T: AsRef<str>>(filename: Option<T>, options: &[RadiusOption]) -> Self {
         let mut argv = vec!["-2"];
         let mut eval_max = 256;
+        let mut solver_timeout = None;
         let mut paths = vec![];
         for o in options {
             if let RadiusOption::R2Argument(arg) = o {
                 argv.push(*arg);
             } else if let RadiusOption::EvalMax(m) = o {
                 eval_max = *m;
+            } else if let RadiusOption::SolverTimeout(timeout) = o {
+                solver_timeout = Some(*timeout);
             } else if let RadiusOption::LibPath(p) = o {
                 paths.push(p.to_owned());
             }
@@ -195,6 +202,7 @@ impl Radius {
             r2api,
             processor,
             eval_max,
+            solver_timeout,
             check,
             debug,
             strict,
@@ -346,28 +354,29 @@ impl Radius {
         }
     }
 
-    /// A default initial state
-    pub fn init_state(&mut self) -> State {
-        State::new(
+    fn make_state(&mut self, blank: bool) -> State {
+        let state = State::new(
             &mut self.r2api,
             self.eval_max,
             self.debug,
-            false,
+            blank,
             self.check,
             self.strict,
-        )
+        );
+        if let Some(timeout) = self.solver_timeout {
+            state.solver.set_timeout(Some(timeout));
+        }
+        state
+    }
+
+    /// A default initial state
+    pub fn init_state(&mut self) -> State {
+        self.make_state(false)
     }
 
     /// A "blank" state with uninitialized values set to be symbolic
     pub fn blank_state(&mut self) -> State {
-        State::new(
-            &mut self.r2api,
-            self.eval_max,
-            self.debug,
-            true,
-            self.check,
-            self.strict,
-        )
+        self.make_state(true)
     }
 
     /// A blank state except for PC and SP
@@ -582,6 +591,12 @@ impl Radius {
         self.breakpoint(target);
         self.avoid(avoid);
         self.processor.run(state, RunMode::Single).pop()
+    }
+
+    /// States for which the most recent run could not complete a query.
+    /// These are diagnostic snapshots, which may be partway through an instruction.
+    pub fn incomplete_states(&self) -> &[State] {
+        &self.processor.incomplete
     }
 
     /// Execute until every state has reached an end and return active states
