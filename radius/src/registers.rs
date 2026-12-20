@@ -197,24 +197,18 @@ impl Registers {
     /// Get register with name OR alias, eg. `PC`, `SP`
     #[inline]
     pub fn get_with_alias(&self, alias: &str) -> Value {
-        let mut reg = alias;
-        if let Some(r) = self.aliases.get(alias) {
-            reg = &r.reg;
-        }
-        self.get_value(self.regs[reg].index)
+        self.get(self.resolve_alias(alias))
     }
 
-    /// Set register with name OR alias, eg. `PC`, `SP`
+    fn resolve_alias<'a>(&'a self, name: &'a str) -> &'a str {
+        self.aliases.get(name).map_or(name, |alias| &alias.reg)
+    }
+
+    /// Set a register by name or alias. Ignore unknown names.
     #[inline]
     pub fn set_with_alias(&mut self, alias: &str, value: Value) {
-        if let Some(r) = self.aliases.get(alias) {
-            let t = r.reg.to_owned();
-            return self.set_value(self.regs[&t].index, value);
-        }
-        // make set_with_alias more forgiving
-        if let Some(reg) = self.regs.get(alias) {
-            let creg = reg.clone();
-            self.set_value(creg.index, value);
+        if let Some(reg) = self.regs.get(self.resolve_alias(alias)) {
+            self.set_value(reg.index, value);
         }
     }
 
