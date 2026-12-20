@@ -114,6 +114,8 @@ pub enum StateStatus {
 /// A program state, including memory, registers, and solver data
 #[derive(Clone)]
 pub struct State {
+    #[cfg(test)]
+    _copies: crate::benchmark::CountCopy,
     pub solver: Solver,
     pub r2api: R2Api,
     pub info: Information,
@@ -191,6 +193,8 @@ impl State {
         let memory = Memory::new(r2api, solver.clone(), blank);
 
         State {
+            #[cfg(test)]
+            _copies: crate::benchmark::CountCopy,
             solver,
             r2api: r2api.clone(),
             info: r2api.info.clone(),
@@ -272,6 +276,8 @@ impl State {
         };
 
         State {
+            #[cfg(test)]
+            _copies: crate::benchmark::CountCopy,
             solver,
             r2api: self.r2api.clone(),
             info: self.info.clone(),

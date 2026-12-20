@@ -984,6 +984,8 @@ impl Processor {
                 }
             }
 
+            #[cfg(test)]
+            crate::benchmark::PEAK.update(|n| n.max(states.len()));
             let mut current_state = states.pop().unwrap();
             current_state.sync_failure();
             match current_state.status {

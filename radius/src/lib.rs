@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod benchmark;
 extern crate boolector;
 extern crate r2pipe;
 extern crate serde_json;

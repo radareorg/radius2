@@ -227,6 +227,12 @@ impl Solver {
         }
     }
 
+    fn sat(&self) -> SolverResult {
+        #[cfg(test)]
+        crate::benchmark::SAT.update(|n| n + 1);
+        self.btor.sat()
+    }
+
     fn query(&self, models: bool) -> Query<'_> {
         let restore = models.then(|| self.btor.model_gen());
         if models {
@@ -244,7 +250,7 @@ impl Solver {
     /// Query one model of the current assertions, including wide and partial values.
     pub fn model(&self, bv: &BitVec) -> Result<BVSolution, SolverResult> {
         let _scope = self.query(true);
-        match self.btor.sat() {
+        match self.sat() {
             SolverResult::Sat => Ok(bv.get_a_solution()),
             other => Err(other),
         }
@@ -367,7 +373,7 @@ impl Solver {
     /// Check all current constraints, including assertions on the native context.
     pub fn check(&self) -> SolverResult {
         let _scope = self.query(false);
-        self.btor.sat()
+        self.sat()
     }
 
     /// Test an additional condition without changing the saved path constraints.
@@ -378,7 +384,7 @@ impl Solver {
             Value::Symbolic(bits, _) => {
                 let _scope = self.query(false);
                 bits._eq(&self.bvv(0, bits.get_width())).not().assert();
-                self.btor.sat()
+                self.sat()
             }
         }
     }
@@ -412,7 +418,7 @@ impl Solver {
         }
         let _scope = self.query(true);
         let incomplete = loop {
-            match self.btor.sat() {
+            match self.sat() {
                 SolverResult::Unsat => break None,
                 SolverResult::Unknown => break Some(Incomplete::Unknown),
                 SolverResult::Sat if values.len() == self.eval_max => {
@@ -516,7 +522,7 @@ impl Solver {
             return Err(QueryError::Incomplete(Incomplete::Width(width)));
         }
         let _scope = self.query(false);
-        match self.btor.sat() {
+        match self.sat() {
             SolverResult::Unsat => return Err(QueryError::Unsat),
             SolverResult::Unknown => return Err(QueryError::Incomplete(Incomplete::Unknown)),
             SolverResult::Sat => {}
@@ -532,7 +538,7 @@ impl Solver {
             } else {
                 upper.not().assume();
             }
-            let possible = match self.btor.sat() {
+            let possible = match self.sat() {
                 SolverResult::Sat => true,
                 SolverResult::Unsat => false,
                 SolverResult::Unknown => return Err(QueryError::Incomplete(Incomplete::Unknown)),
