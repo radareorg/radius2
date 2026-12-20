@@ -1,4 +1,5 @@
 use r2pipe::{R2Pipe, R2PipeSpawnOptions};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::sync::{Arc, Mutex};
 //use ahash::AHashMap;
@@ -502,6 +503,10 @@ pub fn r2_result<T, E>(result: Result<T, E>) -> R2Result<T> {
     }
 }
 
+fn parse_json<T: DeserializeOwned>(cmd: &str, response: &str) -> R2Result<T> {
+    serde_json::from_str(response).map_err(|e| format!("invalid JSON from {cmd:?}: {e}"))
+}
+
 pub fn hex_encode(data: &[u8]) -> String {
     data.iter()
         .map(|d| format!("{:02x}", *d))
@@ -531,26 +536,29 @@ pub struct R2Api {
 
 impl R2Api {
     pub fn new<T: AsRef<str>>(filename: Option<T>, opts: Option<Vec<&'static str>>) -> R2Api {
-        let options = &opts.as_ref().map(|o| R2PipeSpawnOptions {
-            exepath: "r2".to_owned(),
-            args: o.to_owned(),
-        });
+        Self::try_new(filename, opts).expect("failed to initialize radare2")
+    }
 
-        let r2pipe = match (&filename, &opts) {
-            (None, _) => R2Pipe::open(),
-            (Some(name), _) => R2Pipe::spawn(name, options.to_owned()),
-            // _ => Err(Error::NoSession),
-        };
+    /// Open radare2 and return startup and metadata errors to the caller.
+    pub fn try_new<T: AsRef<str>>(filename: Option<T>, opts: Option<Vec<&'static str>>) -> R2Result<Self> {
+        let options = opts.map(|args| R2PipeSpawnOptions {
+            exepath: "r2".to_owned(),
+            args,
+        });
+        let r2pipe = match filename {
+            None => R2Pipe::open(),
+            Some(name) => R2Pipe::spawn(name, options),
+        }.map_err(|e| format!("opening radare2 failed: {e}"))?;
 
         let mut r2api = R2Api {
-            r2p: Arc::new(Mutex::new(r2pipe.unwrap())),
+            r2p: Arc::new(Mutex::new(r2pipe)),
             info: Information::default(),
             mode: Mode::Default,
             do_cache: true,
             cache: HashMap::new(),
         };
 
-        r2api.info = r2api.get_info().unwrap();
+        r2api.info = r2api.get_info()?;
         r2api.mode = if r2api.info.core.file.starts_with("frida:") {
             let _ = r2api.cmd("s `:il~[0]`"); // seek to first module
             Mode::Frida
@@ -561,7 +569,7 @@ impl R2Api {
         };
 
         if r2api.mode == Mode::Frida {
-            let info = r2api.get_frida_info().unwrap();
+            let info = r2api.get_frida_info()?;
             r2api.info.bin.arch = info.arch;
             r2api.info.bin.bits = info.bits;
         }
@@ -572,11 +580,12 @@ impl R2Api {
         //     r2api.set_option("asm.arch", "arm.v35").unwrap_or_default();
         // }
 
-        r2api
+        Ok(r2api)
     }
 
     pub fn cmd(&mut self, cmd: &str) -> R2Result<String> {
-        Ok(self.r2p.lock().unwrap().cmd(cmd).unwrap_or_default())
+        self.r2p.lock().map_err(|e| e.to_string())?.cmd(cmd)
+            .map_err(|e| format!("radare2 command {cmd:?} failed: {e}"))
     }
 
     // cached command
@@ -594,24 +603,28 @@ impl R2Api {
         }
     }
 
+    fn json<T: DeserializeOwned>(&mut self, cmd: &str) -> R2Result<T> {
+        parse_json(cmd, &self.cmd(cmd)?)
+    }
+
+    fn cached_json<T: DeserializeOwned>(&mut self, cmd: &str) -> R2Result<T> {
+        parse_json(cmd, &self.ccmd(cmd)?)
+    }
+
     pub fn get_info(&mut self) -> R2Result<Information> {
-        let json = self.cmd("ij")?;
-        Ok(serde_json::from_str(json.as_str()).unwrap())
+        self.json("ij")
     }
 
     pub fn get_frida_info(&mut self) -> R2Result<FridaInfo> {
-        let json = self.cmd(":ij")?;
-        Ok(serde_json::from_str(json.as_str()).unwrap())
+        self.json(":ij")
     }
 
     pub fn get_registers(&mut self) -> R2Result<RegisterInformation> {
-        let json = self.cmd("aerpj")?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.json("aerpj")
     }
 
     pub fn get_cc(&mut self, pc: u64) -> R2Result<CallingConvention> {
-        let json = self.ccmd(format!("af @ {}; afcrj @ {}", pc, pc).as_str())?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.cached_json(format!("af @ {}; afcrj @ {}", pc, pc).as_str())
     }
 
     pub fn get_shellcode(&mut self, cmd: &str) -> R2Result<Vec<u8>> {
@@ -761,18 +774,15 @@ impl R2Api {
     }
 
     /*pub fn get_classes(&mut self) -> R2Result<Vec<ClassInfo>> {
-        let json = self.cmd("icj")?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.json("icj")
     }*/
 
     pub fn get_objc_class(&mut self, class: &str) -> R2Result<ObjCClassInfo> {
-        let json = self.ccmd(&format!("icj {}", class))?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.cached_json(&format!("icj {}", class))
     }
 
     pub fn get_java_class(&mut self, class: &str) -> R2Result<JavaClassInfo> {
-        let json = self.ccmd(&format!("icj {}", class))?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.cached_json(&format!("icj {}", class))
     }
 
     /*pub fn get_class_map(&mut self) -> R2Result<HashMap<String, ClassInfo>> {
@@ -785,8 +795,7 @@ impl R2Api {
     }*/
 
     pub fn get_segments(&mut self) -> R2Result<Vec<Segment>> {
-        let json = self.ccmd("iSj")?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.cached_json("iSj")
     }
 
     pub fn analyze(&mut self, n: usize) -> R2Result<String> {
@@ -795,33 +804,27 @@ impl R2Api {
     }
 
     pub fn get_function_info(&mut self, addr: u64) -> R2Result<FunctionInfo> {
-        let json = self.cmd(format!("afij @ {}", addr).as_str())?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.json(format!("afij @ {}", addr).as_str())
     }
 
     pub fn get_functions(&mut self) -> R2Result<Vec<FunctionInfo>> {
-        let json = self.cmd("aflj")?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.json("aflj")
     }
 
     pub fn get_references(&mut self, addr: u64) -> R2Result<Vec<Reference>> {
-        let json = self.cmd(&format!("axtj {}", addr))?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.json(&format!("axtj {}", addr))
     }
 
     /*pub fn get_strings(&mut self) -> R2Result<Vec<Reference>> {
-        let json = self.cmd("izzj")?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.json("izzj")
     }*/
 
     pub fn search(&mut self, string: &str) -> R2Result<Vec<SearchResult>> {
-        let json = self.cmd(&format!("/j {}", string))?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.json(&format!("/j {}", string))
     }
 
     pub fn search_bytes(&mut self, data: &[u8]) -> R2Result<Vec<SearchResult>> {
-        let json = self.cmd(&format!("/xj {}", hex_encode(data)))?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.json(&format!("/xj {}", hex_encode(data)))
     }
 
     /// Gets all strings then filters, slower than search
@@ -837,8 +840,7 @@ impl R2Api {
 
     pub fn get_blocks(&mut self, addr: u64) -> R2Result<Vec<BasicBlock>> {
         let cmd = format!("af @ {}; afbj @ {}", addr, addr);
-        let json = self.cmd(cmd.as_str())?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.json(cmd.as_str())
     }
 
     pub fn get_ret(&mut self) -> R2Result<String> {
@@ -882,8 +884,7 @@ impl R2Api {
     }
 
     pub fn get_syscalls(&mut self) -> R2Result<Vec<Syscall>> {
-        let json = self.cmd("asj")?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.json("asj")
     }
 
     pub fn seek(&mut self, addr: u64) {
@@ -949,13 +950,12 @@ impl R2Api {
             addr, func
         );
 
-        self.cmd(&script_data).unwrap();
+        self.cmd(&script_data)?;
         loop {
             thread::sleep(time::Duration::from_millis(100));
             let out = self.cmd(": global.mem.readUtf8String()")?;
             if out.starts_with("{") {
-                let context: Result<HashMap<String, String>, _> = serde_json::from_str(&out);
-                break Ok(self.parse_context(context.unwrap_or_default()));
+                break Ok(self.parse_context(parse_json("Frida context", &out)?));
             }
         }
     }
@@ -990,28 +990,19 @@ impl R2Api {
 
     // is.j returns a weird format
     pub fn get_symbol(&mut self, addr: u64) -> R2Result<Symbol> {
-        let json = self.ccmd(&format!("is.j @ {}", addr))?;
-        let result: Option<HashMap<String, Symbol>> = serde_json::from_str(json.as_str()).ok();
-        if let Some(mut symmap) = result {
-            Ok(symmap.remove("symbols").unwrap())
-        } else {
-            Err("symbol not found".to_owned())
-        }
+        let mut symbols: HashMap<String, Symbol> = self.cached_json(&format!("is.j @ {}", addr))?;
+        symbols.remove("symbols").ok_or_else(|| "symbol not found".to_owned())
     }
 
     pub fn get_symbols(&mut self) -> R2Result<Vec<Symbol>> {
-        let json = self.ccmd("isj")?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.cached_json("isj")
     }
 
     pub fn get_imports(&mut self) -> R2Result<Vec<Import>> {
         if self.mode != Mode::Frida {
-            let json = self.ccmd("iij")?;
-            r2_result(serde_json::from_str(json.as_str()))
+            self.cached_json("iij")
         } else {
-            // so jank i dont even know
-            let json = self.cmd(":iij")?;
-            let f_imps: Vec<FridaImport> = serde_json::from_str(json.as_str()).unwrap();
+            let f_imps: Vec<FridaImport> = self.json(":iij")?;
 
             Ok(f_imps
                 .iter()
@@ -1027,20 +1018,17 @@ impl R2Api {
     }
 
     pub fn get_exports(&mut self) -> R2Result<Vec<Export>> {
-        let json = self.ccmd("iEj")?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.cached_json("iEj")
     }
 
     pub fn disassemble(&mut self, addr: u64, num: usize) -> R2Result<Vec<Instruction>> {
         let cmd = format!("pdj {} @ {}", num, addr);
-        let json = self.cmd(cmd.as_str())?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.json(cmd.as_str())
     }
 
     pub fn disassemble_function(&mut self, addr: u64) -> R2Result<Vec<Instruction>> {
         let cmd = format!("af @ {};pdfj @ {}", addr, addr);
-        let json = self.cmd(cmd.as_str())?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.json(cmd.as_str())
     }
 
     pub fn disassemble_bytes(
@@ -1052,14 +1040,12 @@ impl R2Api {
         // this is unfortunately necessary as there is no padj @, i need to make one
         let cmd = format!("wx {} @ {}; pij {} @ {}", hex_encode(data), addr, num, addr);
 
-        let json = self.ccmd(cmd.as_str())?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.cached_json(cmd.as_str())
     }
 
     pub fn search_disasm(&mut self, opcode: &str) -> R2Result<DisasmSearchResults> {
         let cmd = format!("/amj {}", opcode);
-        let json = self.ccmd(cmd.as_str())?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.cached_json(cmd.as_str())
     }
 
     pub fn assemble(&mut self, instruction: &str) -> R2Result<Vec<u8>> {
@@ -1104,8 +1090,7 @@ impl R2Api {
     }
 
     pub fn get_files(&mut self) -> R2Result<Vec<File>> {
-        let json = self.cmd("oj")?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.json("oj")
     }
 
     pub fn set_file(&mut self, path: &str) {
@@ -1119,18 +1104,15 @@ impl R2Api {
     }
 
     pub fn get_libraries(&mut self) -> R2Result<Vec<String>> {
-        let json = self.ccmd("ilj")?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.cached_json("ilj")
     }
 
     pub fn get_relocations(&mut self) -> R2Result<Vec<Relocation>> {
-        let json = self.ccmd("irj")?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.cached_json("irj")
     }
 
     pub fn get_entrypoints(&mut self) -> R2Result<Vec<Entrypoint>> {
-        let json = self.ccmd("iej")?;
-        r2_result(serde_json::from_str(json.as_str()))
+        self.cached_json("iej")
     }
 
     pub fn get_flag(&mut self, addr: u64) -> R2Result<String> {
@@ -1221,5 +1203,14 @@ impl R2Api {
 
     pub fn close(&mut self) {
         self.r2p.lock().unwrap().close();
+    }
+}
+
+#[test]
+fn json_responses_include_command_context() {
+    assert_eq!(parse_json::<Vec<u64>>("oj", "[1,2]").unwrap(), [1, 2]);
+    for response in ["", "{", "[]"] {
+        let error = parse_json::<u64>("ij", response).unwrap_err();
+        assert!(error.contains("ij"));
     }
 }
