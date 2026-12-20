@@ -45,11 +45,25 @@ impl Drop for Query<'_> {
     }
 }
 
+// A shallow clone shares native levels. Only the last owner releases a level.
+#[derive(Debug)]
+struct NativeFrame {
+    btor: Arc<Btor>,
+    previous_failure: Option<QueryError>,
+}
+
+impl Drop for NativeFrame {
+    fn drop(&mut self) {
+        self.btor.pop(1);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Solver {
     pub btor: Arc<Btor>,
     pub assertions: Vec<BitVec>,
     pub indexes: Vec<usize>,
+    frames: Vec<Arc<NativeFrame>>,
     pub eval_max: usize,
     // Preserve the first failure across legacy execution helpers with scalar return types.
     failure: Cell<Option<QueryError>>,
@@ -72,6 +86,7 @@ impl Solver {
             btor,
             assertions: Vec::with_capacity(256),
             indexes: Vec::with_capacity(256),
+            frames: Vec::new(),
             eval_max,
             failure: Cell::new(None),
         }
@@ -86,6 +101,16 @@ impl Solver {
         let btor = Arc::new(self.btor.duplicate());
 
         let mut solver = Solver {
+            frames: self
+                .frames
+                .iter()
+                .map(|frame| {
+                    Arc::new(NativeFrame {
+                        btor: btor.clone(),
+                        previous_failure: frame.previous_failure,
+                    })
+                })
+                .collect(),
             btor,
             assertions: Vec::with_capacity(256),
             indexes: self.indexes.clone(),
@@ -268,17 +293,26 @@ impl Solver {
         }
     }
 
+    /// Clones share native assertions until the last owner pops or drops.
+    /// Use duplicate() for independent native scopes.
     #[inline]
     pub fn push(&mut self) {
         self.indexes.push(self.assertions.len());
-        self.btor.push(1)
+        self.btor.push(1);
+        self.frames.push(Arc::new(NativeFrame {
+            btor: self.btor.clone(),
+            previous_failure: self.failure(),
+        }));
     }
 
     #[inline]
     pub fn pop(&mut self) {
         let index = self.indexes.pop().expect("unmatched Solver::pop");
-        self.btor.pop(1);
+        let frame = self.frames.pop().expect("missing native solver frame");
         self.assertions.truncate(index);
+        if self.failure() == Some(QueryError::Unsat) {
+            self.failure.set(frame.previous_failure);
+        }
     }
 
     #[inline]
@@ -458,7 +492,7 @@ impl Solver {
         bv
     }
 
-    /// Failure of a scalar execution helper, retained until reset.
+    /// Incomplete queries persist until reset. Unsat is scoped to the current path.
     pub fn failure(&self) -> Option<QueryError> {
         self.failure.get()
     }
@@ -643,4 +677,31 @@ fn bounds_cover_unsigned_extremes_and_report_failures() {
         solver.try_min(&wide),
         Err(QueryError::Incomplete(Incomplete::Width(128)))
     );
+}
+
+#[test]
+fn cloned_scopes_release_native_levels_once() {
+    let mut solver = Solver::default();
+    let x = solver.bv("shared", 8);
+    solver.push();
+    x._eq(&solver.bvv(7, 8)).assert();
+    let sibling = solver.clone();
+    let mut independent = solver.duplicate();
+    independent.pop();
+    let other = independent.translate(&x).unwrap();
+    assert_eq!(independent.try_min(&other), Ok(0));
+    solver.pop();
+    assert_eq!(sibling.try_min(&x), Ok(7));
+    drop(sibling);
+    assert_eq!(solver.try_min(&x), Ok(0));
+
+    solver.push();
+    solver.assert_bv(&solver.bvv(0, 1));
+    assert!(solver.evaluate(&x).is_none());
+    assert_eq!(solver.failure(), Some(QueryError::Unsat));
+    let mut sibling = solver.clone();
+    solver.pop();
+    sibling.pop();
+    assert_eq!(solver.failure(), None);
+    assert_eq!(sibling.check(), SolverResult::Sat);
 }
