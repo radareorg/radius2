@@ -28,6 +28,7 @@ pub mod radius;
 pub mod registers;
 pub mod sims;
 pub mod solver;
+mod smt;
 pub mod state;
 pub mod value;
 
@@ -66,15 +67,22 @@ pub struct JsonOutput {
 fn main() {
     let matches = App::new("radius2")
         .global_settings(&[clap::AppSettings::ColoredHelp])
+        .usage("radius2 [FLAGS] [OPTIONS] --path <path>\n    radius2 --solve < queries.smt2")
         .version(env!("CARGO_PKG_VERSION"))
         .author("Austin Emmitt (@alkalinesec) <alkali@alkalinesecurity.com>")
         .about("A symbolic execution tool using r2 and boolector")
+        .arg(
+            Arg::with_name("solve")
+                .long("solve")
+                .conflicts_with("path")
+                .help("Solve QF_BV queries from stdin and print JSON results"),
+        )
         .arg(
             Arg::with_name("path")
                 .short("p")
                 .long("path")
                 .takes_value(true)
-                .required(true)
+                .required_unless("solve")
                 .help("Path to the target binary"),
         )
         .arg(
@@ -341,6 +349,14 @@ fn main() {
                 .help("Evaluate ESIL expression after execution"),
         )
         .get_matches();
+
+    if matches.is_present("solve") {
+        if let Err(message) = smt::run() {
+            eprintln!("radius2 --solve: {}", message);
+            process::exit(2);
+        }
+        return;
+    }
 
     let libpaths: Vec<&str> = collect!(matches, "libs");
 
