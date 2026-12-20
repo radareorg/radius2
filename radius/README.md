@@ -89,17 +89,19 @@ Scalar queries require at most 64 bits. For wider terms use `model` or
 radius2 can also be installed from crates.io and easily included in packages. radius2 also has a CLI tool that can be installed with `cargo install radius2`
 
 ```
-radius2 1.0.28
+radius2 1.2.0
 Austin Emmitt (@alkalinesec) <alkali@alkalinesecurity.com>
 A symbolic execution tool using r2 and boolector
 
 USAGE:
     radius2 [FLAGS] [OPTIONS] --path <path>
+    radius2 --solve < queries.smt2
 
 FLAGS:
     -M, --automerge    Automatically merge states
     -V, --color        Use color output
         --crash        Execution stops on invalid memory access
+    -G, --ghidra       Use r2ghidra to translate pcode to ESIL
     -h, --help         Prints help information
     -j, --json         Output JSON
     -z, --lazy         Evaluate symbolic PC values lazily
@@ -109,6 +111,7 @@ FLAGS:
         --no-strict    Don't avoid invalid instructions and ESIL
         --plugins      Load r2 plugins
     -P, --profile      Get performance and runtime information
+        --solve        Solve QF_BV queries from stdin and print JSON results
     -2, --stderr       Show stderr output
     -0, --stdin        Use stdin for target program
     -1, --stdout       Show stdout output
@@ -138,6 +141,7 @@ OPTIONS:
     -p, --path <path>                         Path to the target binary
     -r, --r2-cmd <CMD>...                     Run r2 command on launch
     -S, --set <REG/ADDR> <VALUE> <BITS>       Set memory or register values
+        --solver-timeout-ms <MS>              Timeout per SAT check in milliseconds (0 returns unknown immediately)
     -s, --symbol <NAME> <BITS>                Create a symbolic value
 ```
 
