@@ -256,65 +256,40 @@ impl ops::Shr<Value> for Value {
 impl Value {
     #[inline]
     pub fn sdiv(self, rhs: Value) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                // boolector makes /0 always -1 so
-                if b != 0 {
-                    Value::Concrete(((a as i64).wrapping_div(b as i64)) as u64, t1 | t2)
-                } else {
-                    Value::Concrete(-1i64 as u64, t1 | t2)
-                }
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(&a, b, a.get_width());
-                Value::Symbolic(a.sdiv(&bv), t1 | t2)
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(&b, a, b.get_width());
-                Value::Symbolic(bv.sdiv(&b), t1 | t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                let width_diff = a.get_width() as i32 - b.get_width() as i32;
-                match width_diff.cmp(&0) {
-                    Ordering::Equal => Value::Symbolic(a.sdiv(&b), t1 | t2),
-                    Ordering::Greater => {
-                        Value::Symbolic(a.sdiv(&b.sext(width_diff as u32)), t1 | t2)
+        self.binary(
+            &rhs,
+            BitVec::sext,
+            |a, b| {
+                let a = a as i64;
+                // Signed bit-vector division by zero depends on the dividend's sign.
+                if b == 0 {
+                    if a < 0 {
+                        1
+                    } else {
+                        u64::MAX
                     }
-                    Ordering::Less => Value::Symbolic(a.sext(-width_diff as u32).sdiv(&b), t1 | t2),
+                } else {
+                    a.wrapping_div(b as i64) as u64
                 }
-            }
-        }
+            },
+            BitVec::sdiv,
+        )
     }
 
     #[inline]
     pub fn srem(self, rhs: Value) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                if b != 0 {
-                    Value::Concrete(((a as i64).wrapping_rem(b as i64)) as u64, t1 | t2)
+        self.binary(
+            &rhs,
+            BitVec::sext,
+            |a, b| {
+                if b == 0 {
+                    a
                 } else {
-                    Value::Concrete(a, t1 | t2)
+                    (a as i64).wrapping_rem(b as i64) as u64
                 }
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(&a, b, a.get_width());
-                Value::Symbolic(a.srem(&bv), t1 | t2)
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(&b, a, b.get_width());
-                Value::Symbolic(bv.srem(&b), t1 | t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                let width_diff = a.get_width() as i32 - b.get_width() as i32;
-                match width_diff.cmp(&0) {
-                    Ordering::Equal => Value::Symbolic(a.srem(&b), t1 | t2),
-                    Ordering::Greater => {
-                        Value::Symbolic(a.srem(&b.sext(width_diff as u32)), t1 | t2)
-                    }
-                    Ordering::Less => Value::Symbolic(a.sext(-width_diff as u32).srem(&b), t1 | t2),
-                }
-            }
-        }
+            },
+            BitVec::srem,
+        )
     }
 
     #[inline]

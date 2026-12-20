@@ -732,3 +732,18 @@ fn signed_comparisons_extend_either_operand() {
         Some(Value::Concrete(0, 3))
     );
 }
+
+#[test]
+fn signed_division_matches_boolector_at_zero_and_overflow() {
+    use crate::{solver::Solver, Value};
+    let solver = Solver::default();
+    for (a, b) in [(-7, 0), (7, 0), (i64::MIN, -1), (-7, 3), (7, -3)] {
+        let left = Value::Concrete(a as u64, 1);
+        let right = Value::Concrete(b as u64, 2);
+        let symbolic = Value::Symbolic(solver.bvv(a as u64, 64), 1);
+        for op in [Value::sdiv, Value::srem] {
+            let result = op(symbolic.clone(), right.clone());
+            assert_eq!(solver.eval(&result), Some(op(left.clone(), right.clone())));
+        }
+    }
+}
