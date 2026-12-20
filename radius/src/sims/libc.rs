@@ -36,8 +36,7 @@ fn readline(state: &mut State, args: &[Value]) -> Value {
     loop {
         let c = state
             .filesystem
-            .read(fd, 1)
-            .get(0)
+            .read(fd, 1).first()
             .unwrap_or(&vc(-1i64 as u64))
             .to_owned();
 
@@ -62,8 +61,7 @@ fn readline(state: &mut State, args: &[Value]) -> Value {
 pub fn getchar(state: &mut State, _args: &[Value]) -> Value {
     state
         .filesystem
-        .read(0, 1)
-        .get(0)
+        .read(0, 1).first()
         .unwrap_or(&vc(-1i64 as u64))
         .to_owned()
 }
@@ -840,7 +838,7 @@ pub fn getopt(state: &mut State, args: &[Value]) -> Value {
 
 // fully symbolic getenv
 pub fn getenv(state: &mut State, args: &[Value]) -> Value {
-    if state.context.get("env").is_none() {
+    if !state.context.contains_key("env") {
         return vc(0);
     }
 

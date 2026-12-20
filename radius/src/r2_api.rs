@@ -543,8 +543,11 @@ impl R2Api {
             Some(name) => R2Pipe::spawn(name, options),
         }.map_err(|e| format!("opening radare2 failed: {e}"))?;
 
+        // The pipe is single-threaded. Existing callers share this public handle.
+        #[expect(clippy::arc_with_non_send_sync, reason = "preserve the public R2Api::r2p type")]
+        let r2p = Arc::new(Mutex::new(r2pipe));
         let mut r2api = R2Api {
-            r2p: Arc::new(Mutex::new(r2pipe)),
+            r2p,
             info: Information::default(),
             mode: Mode::Default,
             do_cache: true,
@@ -945,7 +948,7 @@ impl R2Api {
             } else if !context[reg].starts_with("[") {
                 newcon.insert(
                     reg.to_owned(),
-                    u64::from_str_radix(&context[reg], 10).unwrap_or(0),
+                    context[reg].parse::<u64>().unwrap_or(0),
                 );
             }
         }
@@ -1040,11 +1043,11 @@ impl R2Api {
             let cmd = format!(":isa {}", symbol);
             val = self.cmd(cmd.as_str()).unwrap_or_default();
         }
-        if val == "" || val == "0x0\n" {
+        if val.is_empty() || val == "0x0\n" {
             for prefix in &["", "sym.", "sym.imp.", "sym.unk."] {
                 let cmd = format!("?v {}{}", prefix, symbol);
                 val = self.cmd(cmd.as_str()).unwrap_or_default();
-                if val != "" && val != "0x0\n" {
+                if !val.is_empty() && val != "0x0\n" {
                     break;
                 }
             }

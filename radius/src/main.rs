@@ -410,9 +410,8 @@ fn main() {
     // execute provided r2 commands
     let cmds: Vec<&str> = collect!(matches, "r2_command");
     for cmd in cmds {
-        let r = radius.cmd(cmd);
-        if occurs!(matches, "verbose") && r.is_ok() {
-            println!("{}", r.unwrap());
+        if let (Ok(output), true) = (radius.cmd(cmd), occurs!(matches, "verbose")) {
+            println!("{output}");
         }
     }
 
@@ -547,11 +546,7 @@ fn main() {
                     Value::Symbolic(sym.clone(), 0)
                 } else {
                     // @ signs to prevent parsing as radius args
-                    let narg = if arg.starts_with("@") {
-                        &arg[1..]
-                    } else {
-                        &arg[..]
-                    };
+                    let narg = arg.strip_prefix('@').unwrap_or(arg);
 
                     let bytes: Vec<Value> = narg
                         .as_bytes()
@@ -577,12 +572,8 @@ fn main() {
     let cons: Vec<&str> = collect!(matches, "constrain");
     for i in 0..matches.occurrences_of("constrain") as usize {
         let bv = &symbol_map[cons[2 * i]];
-        let cons = if cons[2 * i + 1].starts_with('@') {
-            &cons[2 * i + 1][1..]
-        } else {
-            cons[2 * i + 1]
-        };
-        state.constrain_bytes_bv(bv, cons);
+        let constraint = cons[2 * i + 1];
+        state.constrain_bytes_bv(bv, constraint.strip_prefix('@').unwrap_or(constraint));
     }
 
     // collect the ESIL hooks
@@ -717,7 +708,7 @@ fn main() {
                 let name = constraints[2 * i];
                 let con = constraints[2 * i + 1];
 
-                let cons = if con.starts_with('@') { &con[1..] } else { con };
+                let cons = con.strip_prefix('@').unwrap_or(con);
 
                 if symbol_map.contains_key(name) {
                     let bv = &symbol_map[name];

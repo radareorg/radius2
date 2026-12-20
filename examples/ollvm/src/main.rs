@@ -24,7 +24,7 @@ fn main() {
     let mut state = radius.call_state(main);
     radius.set_argv_env(&mut state, &[vc(0x58), vc(0x31)], &[]);
     let flag = state.symbolic_value("flag", 64);
-    state.context.insert("flag".to_owned(), vec!(flag.clone()));
+    state.context.insert("flag".to_owned(), vec![flag.clone()]);
 
     let mut end_state = radius.run(state, 1).unwrap();
     let rcx = end_state.registers.get("rcx");

@@ -360,7 +360,7 @@ fn atoi_concrete(state: &mut State, addr: &Value, base: &Value, len: usize) -> V
     let numstr = state.memory_read_string(addr.as_u64().unwrap(), len);
     let numstr = numstr.trim_start(); // trim whitespace
 
-    if numstr.len() == 0 {
+    if numstr.is_empty() {
         return vc(0);
     }
 

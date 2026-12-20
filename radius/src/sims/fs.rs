@@ -70,30 +70,18 @@ impl SimFilesytem {
         }
 
         let fd = self.files.len();
-        let data = fs::read(path);
-
-        if data.is_ok() {
-            let metadata = fs::metadata(path).unwrap();
-
-            let mut content = Vec::with_capacity(512);
-            for d in data.unwrap() {
-                content.push(Value::Concrete(d as u64, 0));
-            }
-
-            let file = SimFile {
-                path: path.to_owned(),
-                fd,
-                position: 0,
-                mode,
-                content,
-                metadata: Some(metadata),
-            };
-
-            self.files.push(file);
-            Some(fd)
-        } else {
-            None
-        }
+        let content = fs::read(path).ok()?.into_iter()
+            .map(|byte| Value::Concrete(byte as u64, 0))
+            .collect();
+        self.files.push(SimFile {
+            path: path.to_owned(),
+            fd,
+            position: 0,
+            mode,
+            content,
+            metadata: Some(fs::metadata(path).ok()?),
+        });
+        Some(fd)
     }
 
     pub fn read(&mut self, fd: usize, length: usize) -> Vec<Value> {

@@ -8,7 +8,7 @@ fn scanf_sim(state: &mut State, args: &[Value]) -> Value {
     let input_len = state
         .context
         .entry("ints".to_owned())
-        .or_insert_with(Vec::new)
+        .or_default()
         .len();
 
     let new_int = state.symbolic_value(&format!("int{}", input_len), 32);

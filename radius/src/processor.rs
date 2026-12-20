@@ -40,7 +40,7 @@ pub enum RunMode {
 
 pub type HookMethod = fn(&mut State) -> bool;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Processor {
     pub instructions: BTreeMap<u64, InstructionEntry>,
     pub hooks: HashMap<u64, Vec<HookMethod>>,
@@ -84,6 +84,8 @@ pub struct InstructionEntry {
 }
 
 impl Processor {
+    /// Compatibility constructor. New code can use named fields with Processor::default().
+    #[expect(clippy::too_many_arguments, reason = "preserve the public positional constructor")]
     pub fn new(
         selfmodify: bool,
         optimized: bool,
@@ -95,19 +97,6 @@ impl Processor {
         color: bool,
     ) -> Self {
         Processor {
-            instructions: BTreeMap::new(),
-            hooks: HashMap::new(),
-            esil_hooks: HashMap::new(),
-            sims: HashMap::new(),
-            traps: HashMap::new(),
-            interrupts: HashMap::new(),
-            syscalls: HashMap::new(),
-            breakpoints: HashSet::new(),
-            mergepoints: HashSet::new(),
-            avoidpoints: HashSet::new(),
-            visited: HashSet::new(),
-            merges: BTreeMap::new(),
-            crashes: vec![],
             selfmodify,
             optimized,
             debug,
@@ -116,7 +105,7 @@ impl Processor {
             topological,
             automerge,
             color,
-            steps: 0,
+            ..Self::default()
         }
     }
 
@@ -208,9 +197,8 @@ impl Processor {
     pub fn print_instr(&self, state: &mut State, instr: &Instruction) {
         if let Some(sim) = self.sims.get(&instr.offset) {
             println!(
-                "\n0x{:08x}      ( {} {} )\n",
-                instr.offset,
-                "simulated", sim.symbol.blue()
+                "\n0x{:08x}      ( simulated {} )\n",
+                instr.offset, sim.symbol.blue()
             );
         } else if !self.color {
             println!(
@@ -728,7 +716,7 @@ impl Processor {
     // weird method that just performs a return
     pub fn ret(&self, state: &mut State) {
         let ret_esil = state.r2api.get_ret().unwrap_or_default();
-        if ret_esil != "" {
+        if !ret_esil.is_empty() {
             self.parse_expression(state, ret_esil.as_str());
             state.backtrace.pop();
         } else if let Some(bt) = state.backtrace.pop() {
@@ -968,19 +956,17 @@ impl Processor {
             match current_state.status {
                 StateStatus::Active | StateStatus::PostMerge => {
                     let new_states = self.step(&mut current_state);
-                    // ugly but prevents lots of wasted effort, needs serious refactor
-                    if current_state.status == StateStatus::Break && current_state.is_sat() {
-                        if mode != RunMode::Multiple {
-                            results.push(*current_state);
-                            return results;
-                        }
+                    let stop = |s: &mut State| {
+                        s.status == StateStatus::Break && s.is_sat() && mode != RunMode::Multiple
+                    };
+                    if stop(&mut current_state) {
+                        results.push(*current_state);
+                        return results;
                     }
                     for mut state in new_states {
-                        if state.status == StateStatus::Break && state.is_sat() {
-                            if mode != RunMode::Multiple {
-                                results.push(state);
-                                return results;
-                            }
+                        if stop(&mut state) {
+                            results.push(state);
+                            return results;
                         }
                         states.push(Box::new(state));
                     }

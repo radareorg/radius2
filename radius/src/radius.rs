@@ -6,7 +6,6 @@ use crate::sims::{get_sims, zero, Sim, SimMethod};
 use crate::value::{vc, Value};
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RadiusOption {
@@ -65,7 +64,6 @@ pub struct Radius {
     pub r2api: R2Api,
     /// Evaluates ESIL to execute instructions
     pub processor: Processor,
-    processors: Arc<Mutex<Vec<Processor>>>,
     /// Max number of symbolic PC evaluations
     pub eval_max: usize,
     /// Check memory permissions
@@ -143,7 +141,6 @@ impl Radius {
 
         let mut r2api = R2Api::new(filename, args);
         r2api.set_option("io.cache", "true").unwrap();
-        // r2api.cmd("eco darkda").unwrap(); // i like darkda
 
         let arch = &r2api.info.bin.arch;
 
@@ -161,12 +158,21 @@ impl Radius {
         let strict = options.contains(&RadiusOption::Strict(true));
         let automerge = options.contains(&RadiusOption::AutoMerge(true));
 
-        let mut processor = Processor::new(selfmod, opt, debug, lazy, force, topo, automerge, color);
-        let processors = Arc::new(Mutex::new(vec![]));
+        let mut processor = Processor {
+            selfmodify: selfmod,
+            optimized: opt,
+            debug,
+            lazy,
+            force,
+            topological: topo,
+            automerge,
+            color,
+            ..Processor::default()
+        };
 
         if !options.contains(&RadiusOption::Syscalls(false)) {
             let syscalls = r2api.get_syscalls().unwrap();
-            if let Some(sys) = syscalls.get(0) {
+            if let Some(sys) = syscalls.first() {
                 processor.traps.insert(sys.swi, indirect);
             }
             for sys in &syscalls {
@@ -188,7 +194,6 @@ impl Radius {
         Radius {
             r2api,
             processor,
-            processors,
             eval_max,
             check,
             debug,
@@ -502,10 +507,9 @@ impl Radius {
     /// assign an existing sim to an address (for static binaries)
     pub fn assign_sim(&mut self, addr: u64, name: &str) {
         // TODO: get_sims should return a HashMap idk why it doesnt
-        get_sims()
+        if let Some(s) = get_sims()
             .into_iter()
-            .find(|s| s.symbol == name)
-            .map(|s| self.simulate(addr, s));
+            .find(|s| s.symbol == name) { self.simulate(addr, s) }
     }
 
     /// Add a breakpoint at the provided address.
@@ -531,16 +535,9 @@ impl Radius {
         }
     }
 
-    /// Get total number of steps from all processors
+    /// Get the total number of execution steps.
     pub fn get_steps(&self) -> u64 {
         self.processor.steps
-            + self
-                .processors
-                .lock()
-                .unwrap()
-                .iter()
-                .map(|p| p.steps)
-                .sum::<u64>()
     }
 
     /// Execute function and return the resulting state
@@ -685,10 +682,9 @@ impl Radius {
         self.r2api.close()
     }
 
-    // clear cached data from r2api and processors
+    /// Clear the radare2 command cache.
     pub fn clear(&mut self) {
         self.r2api.clear();
-        self.processors.lock().unwrap().clear();
     }
 }
 

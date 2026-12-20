@@ -402,7 +402,7 @@ impl State {
         if self.check && self.check_crash(address, length, 'r') {
             return;
         }
-        let ret = self
+        self
             .memory
             .write_sym_len(address, values, length, &mut self.solver);
 
@@ -413,8 +413,6 @@ impl State {
                 &EventContext::WriteContext(address.to_owned(), length.to_owned()),
             );
         }
-
-        ret
     }
 
     /// Read `length` byte `value` from `address`
@@ -457,7 +455,7 @@ impl State {
             return;
         }
 
-        let ret = self
+        self
             .memory
             .write_sym(address, value, length, &mut self.solver);
 
@@ -467,8 +465,6 @@ impl State {
                 &EventContext::WriteContext(address.to_owned(), Value::Concrete(length as u64, 0)),
             );
         }
-
-        ret
     }
 
     /// Search for `needle` at the address `addr` for a maximum of `length` bytes

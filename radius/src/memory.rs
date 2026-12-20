@@ -96,10 +96,7 @@ impl Memory {
     pub fn alloc(&mut self, length: &Value) -> u64 {
         let len = length.as_u64().unwrap();
         // aligning makes some runs take much longer wtaf
-        let len = len + if len % ALIGN != 0 { ALIGN - len % ALIGN } else { 0 };
-
-        let addr = self.heap.alloc(len);
-        addr
+        self.heap.alloc(len.next_multiple_of(ALIGN))
     }
 
     #[inline]
@@ -492,7 +489,7 @@ impl Memory {
 
     /// read `length` bytes from memory at `addr` into `data`
     pub fn read(&mut self, addr: u64, length: usize, data: &mut [Value]) {
-        if length == 0 || data.len() == 0 {
+        if length == 0 || data.is_empty() {
             return;
         }
         let make_sym = self.blank && !self.check_permission(addr, length as u64, 'i');
@@ -604,7 +601,7 @@ impl Memory {
             } else {
                 let mut newmem = vec![Value::Concrete(0, 0); READ_CACHE];
                 // dont read if we are writing all
-                if addr % size != 0 || length % READ_CACHE != 0 {
+                if !addr.is_multiple_of(size) || !length.is_multiple_of(READ_CACHE) {
                     self.read(caddr, READ_CACHE, &mut newmem);
                 }
                 self.mem.entry(caddr).or_insert(newmem)
@@ -691,19 +688,12 @@ impl Memory {
             return;
         }
 
-        match value {
-            Value::Concrete(val, t) => {
-                for count in 0..length {
-                    // TODO fix this for >64 bit length
-                    data[count] = Value::Concrete((val.wrapping_shr(8 * count as u32)) & 0xff, *t);
-                }
-            }
-            Value::Symbolic(val, t) => {
-                for count in 0..length {
-                    let bv = val.slice(((count as u32) + 1) * 8 - 1, (count as u32) * 8);
-                    data[count] = Value::Symbolic(bv, *t);
-                }
-            }
+        for (index, byte) in data[..length].iter_mut().enumerate() {
+            let shift = 8 * index as u32;
+            *byte = match value {
+                Value::Concrete(val, t) => Value::Concrete(val.wrapping_shr(shift) & 0xff, *t),
+                Value::Symbolic(val, t) => Value::Symbolic(val.slice(shift + 7, shift), *t),
+            };
         }
         if self.endian == Endian::Big {
             data.reverse();
