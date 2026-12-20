@@ -173,7 +173,7 @@ impl<R: Borrow<Btor> + Clone> BV<R> {
             } else if width == 64 {
                 bv64
             } else {
-                bv64.sext(width - 64)
+                bv64.uext(width - 64)
             }
         }
     }
@@ -356,12 +356,7 @@ impl<R: Borrow<Btor> + Clone> BV<R> {
     /// assert_eq!(unconstrained.as_u64(), None);
     /// ```
     pub fn as_u64(&self) -> Option<u64> {
-        if self.is_const() {
-            let binary_string = self.as_binary_str()?;
-            Some(u64::from_str_radix(&binary_string, 2).unwrap())
-        } else {
-            None
-        }
+        u64::from_str_radix(&self.as_binary_str()?, 2).ok()
     }
 
     /// Get the value of the `BV` as a `bool`. This method is only effective for
