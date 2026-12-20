@@ -744,12 +744,10 @@ impl State {
         for index in 0..reg_count {
             let reg = &self.registers.values[index];
             let curr_reg = &state.registers.values[index];
-            //new_regs.push(state.solver.conditional(&asserted, curr_reg, reg));
             self.registers.values[index] = state.solver.conditional(&asserted, curr_reg, reg);
         }
 
         // merge memory
-        //let mut new_mem = HashMap::with_capacity(1024);
 
         let merge_addrs = self.memory.addresses();
         let state_addrs = state.memory.addresses();

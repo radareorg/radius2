@@ -25,11 +25,9 @@ impl Default for Solver {
 impl Solver {
     pub fn new(eval_max: usize) -> Self {
         let btor = Arc::new(Btor::new());
-        //btor.set_opt(BtorOption::SatEngine(SatEngine::CaDiCaL));
         btor.set_opt(BtorOption::ModelGen(ModelGen::Disabled));
         btor.set_opt(BtorOption::Incremental(true));
         btor.set_opt(BtorOption::OutputNumberFormat(NumberFormat::Hexadecimal));
-        //btor.set_opt(BtorOption::PrettyPrint(false));
 
         Solver {
             btor,
@@ -90,7 +88,6 @@ impl Solver {
         match value {
             Value::Concrete(val, _t) => self.bvv(*val, length),
             Value::Symbolic(val, _t) => {
-                //let new_val = self.translate(val).unwrap();
                 let szdiff = val.get_width() as i32 - length as i32;
                 match szdiff.cmp(&0) {
                     Ordering::Equal => val.to_owned(),
@@ -297,7 +294,6 @@ impl Solver {
     pub fn evaluate_many(&mut self, bv: &BitVec) -> Vec<u64> {
         self.enable_model(true);
         let mut solutions: Vec<u64> = Vec::with_capacity(self.eval_max);
-        //let new_bv = self.translate(bv).unwrap();
         self.btor.push(1);
         self.apply_assertions();
         for _i in 0..self.eval_max {

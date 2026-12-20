@@ -687,16 +687,6 @@ pub fn zero(_state: &mut State, _args: &[Value]) -> Value {
 }
 
 pub fn rand(_state: &mut State, _args: &[Value]) -> Value {
-    // let r = rand::thread_rng().gen::<u64>();
-    // let rand = state.symbolic_value(&format!("rand_{}", r), 64);
-
-    // let rand_vec = &mut state
-    //     .context
-    //     .entry("rand".to_string())
-    //     .or_insert_with(Vec::new);
-
-    // rand_vec.push(rand.clone());
-    // rand
     vc(4) // https://xkcd.com/221
 }
 
@@ -833,7 +823,6 @@ pub fn getopt(state: &mut State, args: &[Value]) -> Value {
 
             if arg.len() > 2 && index + 1 < optstr.len() && &optstr[index + 1..index + 2] == ":" {
                 // argument may be next argv, nvmd disallow
-                //let newarg_addr = args[1].add(&vc((optind+1)*ptr));
 
                 // if opt is c which has arg, arg must be in same argv (eg -xfoo)
                 let arg_cond = (!is_c.clone()).or(&is_c.and(&!arg[2].eq(&vc(0))));

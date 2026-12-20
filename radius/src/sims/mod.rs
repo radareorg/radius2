@@ -36,14 +36,6 @@ pub fn ret(state: &mut State, _args: &[Value]) -> Value {
 }
 
 // this isn't great
-/*pub fn unconstrained(state: &mut State, _args: &[Value]) -> Value {
-    let mut uncon_vec = state.context.entry("uncon".to_owned()).or_insert(vec!()).clone();
-    let uncon = state.symbolic_value(&format!("uncon_{}", uncon_vec.len()), 64);
-    uncon_vec.push(uncon.clone());
-    state.context.insert("uncon".to_owned(), uncon_vec);
-    uncon
-}*/
-
 /*
 add fortify versions
 memcpy, mempcpy, memmove, memset, strcpy, stpcpy, stncpy, 

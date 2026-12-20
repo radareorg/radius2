@@ -15,8 +15,6 @@ use std::collections::{HashSet, HashMap};
 use std::ascii::escape_default;
 use std::str;
 
-//use ahash::AHashMap;
-//type HashMap<P, Q> = AHashMap<P, Q>;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -504,7 +502,6 @@ fn main() {
 
     let symbols: Vec<&str> = collect!(matches, "symbol");
     for i in 0..matches.occurrences_of("symbol") as usize {
-        // use get_address so hex / simple ops can be used
         let sym_name = symbols[2 * i];
         symbol_names.push(sym_name);
         let mut len = symbols[2 * i + 1];
@@ -516,9 +513,9 @@ fn main() {
             symbol_types.insert(sym_name, "str");
         }
 
+        // Let radare2 parse hexadecimal lengths and arithmetic expressions.
         let length = radius.get_address(len).unwrap_or(8) as u32;
         let sym_value = state.symbolic_value(sym_name, length);
-        //symbol_types.insert(sym_name, symbols[3 * i + 2]);
         symbol_map.insert(sym_name, sym_value.as_bv().unwrap());
         state.context.insert(sym_name.to_owned(), vec![sym_value]);
 
@@ -839,7 +836,6 @@ fn main() {
             let tn = radius.processor.instructions[&cpc].instruction.type_num;
 
             let new_states = radius.processor.run(s, RunMode::Step);
-            //new_states.push(s);
 
             for mut new_state in new_states {
                 let pc = new_state.registers.get_pc().as_u64().unwrap();

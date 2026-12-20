@@ -19,10 +19,8 @@ use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
 
 const INSTR_NUM: usize = 64;
-// const COLOR: bool = true;
 const CALL_TYPE: u64 = 3;
 const RETN_TYPE: u64 = 5;
-// const NOP_TYPE: i64 = 8;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Word {
@@ -70,7 +68,6 @@ pub struct Processor {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum InstructionFlag {
-    //None,
     Hook,
     ESILHook,
     Sim,
@@ -119,7 +116,7 @@ impl Processor {
             topological,
             automerge,
             color,
-            steps: 0, //states: vec!()
+            steps: 0,
         }
     }
 
@@ -235,7 +232,6 @@ impl Processor {
     pub fn do_syscall(&self, state: &mut State) {
         let sys_val = state.registers.get_with_alias("SN");
         let sys_num = state.solver.evalcon_to_u64(&sys_val).unwrap();
-        //let pc = state.registers.get_pc().as_u64().unwrap();
 
         if let Some(sys) = self.syscalls.get(&sys_num) {
             let cc = state.r2api.get_syscall_cc().unwrap();
@@ -301,7 +297,6 @@ impl Processor {
                                     };
                                 }
                                 (Value::Symbolic(val1, _t), ExecMode::Uncon) => {
-                                    //println!("if {:?}", val1);
                                     state.esil.mode = ExecMode::If;
                                     state.esil.temp1 = state.stack.to_owned();
                                     let cond_bv = val1._eq(&state.bvv(0, val1.get_width())).not();
@@ -574,7 +569,6 @@ impl Processor {
             }
         }
 
-        //let mut new_status = status;
         let mut new_flags = flags.clone();
         if state.status == StateStatus::PostMerge && flags.contains(&InstructionFlag::Merge) {
             state.status = StateStatus::Active;
@@ -648,7 +642,6 @@ impl Processor {
         let in_delay = !is_zero(&state.esil.delay);
         if !skip {
             if state.strict && instr.disasm == "invalid" {
-                //panic!("Executed invalid instruction");
                 state.set_inactive();
             } else {
                 self.parse(state, words);
@@ -949,8 +942,7 @@ impl Processor {
 
     /// run the state until completion based on mode
     pub fn run(&mut self, state: State, mode: RunMode) -> Vec<State> {
-        // use binary heap as priority queue to prioritize states
-        // that have the lowest number of visits for the current PC
+        // Prioritize states with fewer visits to their current PC.
         let mut states = BinaryHeap::new();
         let mut results = vec![];
         states.push(Box::new(state));
@@ -961,14 +953,11 @@ impl Processor {
         let step = mode == RunMode::Step;
 
         loop {
-            //println!("{} states", states.len());
             if states.is_empty() {
                 if self.merges.is_empty() {
                     return results;
                 } else {
                     // pop one out of mergers
-                    // let key = *self.merges.keys().next().unwrap();
-                    // let mut merge = self.merges.remove(&key).unwrap();
                     let (_k, mut merge) = self.merges.pop_first().unwrap();
                     merge.status = StateStatus::PostMerge;
                     states.push(Box::new(merge));

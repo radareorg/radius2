@@ -2,8 +2,6 @@ use r2pipe::{R2Pipe, R2PipeSpawnOptions};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::sync::{Arc, Mutex};
-//use ahash::AHashMap;
-//type HashMap<P, Q> = AHashMap<P, Q>;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -228,7 +226,6 @@ pub struct SearchResult {
     pub data: String,
 }
 
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisasmSearchResult {
     pub addr: u64,
@@ -416,7 +413,6 @@ pub struct JavaClassInfo {
 
     #[serde(default)]
     pub index: i64,
-    //pub r#super: String,
     #[serde(default)]
     pub methods: Vec<JavaClassMethod>,
 
@@ -522,12 +518,9 @@ pub fn hex_decode(data: &str) -> Vec<u8> {
     result
 }
 
-// #[derive(DerefMut)]
 #[derive(Clone)]
 pub struct R2Api {
     pub r2p: Arc<Mutex<R2Pipe>>,
-    //pub instructions: HashMap<u64, Instruction>,
-    //pub permissions: HashMap<u64, Permission>,
     pub info: Information,
     pub mode: Mode,
     do_cache: bool,
@@ -573,12 +566,6 @@ impl R2Api {
             r2api.info.bin.arch = info.arch;
             r2api.info.bin.bits = info.bits;
         }
-
-        // if we are on arm64 default to v35 plugin
-        // nevermind its very broken due to changes to post/pre indexes?
-        // if r2api.info.bin.arch == "arm" && r2api.info.bin.bits == 64 {
-        //     r2api.set_option("asm.arch", "arm.v35").unwrap_or_default();
-        // }
 
         Ok(r2api)
     }
@@ -773,10 +760,6 @@ impl R2Api {
         }
     }
 
-    /*pub fn get_classes(&mut self) -> R2Result<Vec<ClassInfo>> {
-        self.json("icj")
-    }*/
-
     pub fn get_objc_class(&mut self, class: &str) -> R2Result<ObjCClassInfo> {
         self.cached_json(&format!("icj {}", class))
     }
@@ -784,15 +767,6 @@ impl R2Api {
     pub fn get_java_class(&mut self, class: &str) -> R2Result<JavaClassInfo> {
         self.cached_json(&format!("icj {}", class))
     }
-
-    /*pub fn get_class_map(&mut self) -> R2Result<HashMap<String, ClassInfo>> {
-        let classes = self.get_classes()?;
-        let mut class_map = HashMap::new();
-        for c in &classes {
-            class_map.insert(c.classname.clone(), c.to_owned());
-        }
-        Ok(class_map)
-    }*/
 
     pub fn get_segments(&mut self) -> R2Result<Vec<Segment>> {
         self.cached_json("iSj")
@@ -814,10 +788,6 @@ impl R2Api {
     pub fn get_references(&mut self, addr: u64) -> R2Result<Vec<Reference>> {
         self.json(&format!("axtj {}", addr))
     }
-
-    /*pub fn get_strings(&mut self) -> R2Result<Vec<Reference>> {
-        self.json("izzj")
-    }*/
 
     pub fn search(&mut self, string: &str) -> R2Result<Vec<SearchResult>> {
         self.json(&format!("/j {}", string))
@@ -941,8 +911,6 @@ impl R2Api {
             "{{global.mem.writeUtf8String(JSON.stringify(this.context,{}))}}",
             // need this to convert everything to strings oof
             "function(k,v){return v && typeof v === 'object' && Object.keys(v).length ? v:''+v}",
-            // need this to wait for continue, nvmd doesnt work
-            // "(function(){while(global.mem.readU8()){Thread.sleep(1)}})()"
         );
 
         let script_data = format!(
@@ -1057,7 +1025,6 @@ impl R2Api {
     pub fn read(&mut self, addr: u64, length: usize) -> R2Result<Vec<u8>> {
         let cmd = format!("p8 {} @ {}", length, addr);
         let out = self.cmd(cmd.as_str())?;
-        // println!("{}", out);
         Ok(hex_decode(&out))
     }
 

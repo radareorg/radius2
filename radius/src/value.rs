@@ -335,7 +335,6 @@ impl ops::Shr<Value> for Value {
             }
             (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
                 let bv = make_bv(&a, b, log2(a.get_width()));
-                //println!("{:?} {:?}", a, b);
                 Value::Symbolic(a.srl(&bv), t1 | t2)
             }
             (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
@@ -637,7 +636,6 @@ impl Value {
                 Value::Concrete(a & ((1 << b) - 1), *t1 | *t2)
             }
             (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                //let bv = make_bv(&a, b, a.get_width());
                 let bits = if *b <= 64 { *b } else { 64 };
                 Value::Symbolic(a.slice(*b as u32 - 1, 0).uext(64 - bits as u32), *t1 | *t2)
             }
@@ -661,7 +659,6 @@ impl Value {
                 Value::Concrete((((*a as i64) << szdiff) >> szdiff) as u64, *t1 | *t2)
             }
             (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                //let bv = make_bv(&a, b, a.get_width());
                 Value::Symbolic(
                     a.slice(*b as u32 - 1, 0).sext(64 - (*b % 64) as u32),
                     *t1 | *t2,

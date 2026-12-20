@@ -248,7 +248,6 @@ impl Operations {
             "$b" => Operations::Borrow,
             "$p" => Operations::Parity,
             "$o" => Operations::Overflow,
-            //"$so" => Operations::SubOverflow,
             "$s" => Operations::S,
             "$ds" => Operations::Ds,
             "$jt" => Operations::JumpTarget,
@@ -744,7 +743,6 @@ pub fn do_operation(state: &mut State, operation: &Operations) {
             let arg2 = pop_bv(state, 128);
             let arg3 = pop_bv(state, 128);
 
-            //println!("{:?} {:?} {:?}", arg1, arg2, arg3);
             push_value(state, ((arg2 << vc(64)) + arg1) % arg3);
         }
         // division and modulo by zero push 0
@@ -1144,7 +1142,6 @@ pub fn do_operation(state: &mut State, operation: &Operations) {
         }
         Operations::ToDo => {
             if state.strict {
-                //unimplemented!();
                 state.set_inactive();
             }
         }
@@ -1187,7 +1184,6 @@ pub fn do_operation(state: &mut State, operation: &Operations) {
                 let cur = state.esil.current.to_owned();
                 let lsb = cur & Value::Concrete(0xff, 0);
                 let pf = !((((lsb * c1) & c2) % c3) & Value::Concrete(1, 0));
-                //let pf = Value::Symbolic(val.redxor(), *t); this is 2x slower wtf
                 push_value(state, pf);
             }
         },

@@ -1,16 +1,12 @@
 pub use crate::processor::{HookMethod, Processor, RunMode};
 use crate::r2_api::{BasicBlock, FunctionInfo, Information, Instruction, R2Api, R2Result};
 use crate::state::State;
-//use crate::value::Value;
 use crate::sims::syscall::indirect;
 use crate::sims::{get_sims, zero, Sim, SimMethod};
 use crate::value::{vc, Value};
 
-// use std::collections::VecDeque;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-
-// use std::thread;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RadiusOption {
@@ -133,7 +129,6 @@ impl Radius {
         if debug && color {
             // pretty print disasm + esil
             argv.push("-e scr.color=3");
-            //argv.push("-e asm.cmt.esil=true");
             argv.push("-e asm.lines=false");
             argv.push("-e asm.emu=false");
             argv.push("-e asm.xrefs=false");

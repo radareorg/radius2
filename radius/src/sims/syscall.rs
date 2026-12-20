@@ -179,7 +179,6 @@ pub fn stat(state: &mut State, args: &[Value]) -> Value {
             &Value::Concrete(statdata.st_blksize as u64, 0),
             8,
         );
-        //state.memory.write_value(statbuf, &Value::Concrete(statdata.__pad2 as u64, 0), 4);
         state.memory.write_value(
             statbuf + 64,
             &Value::Concrete(statdata.st_blocks as u64, 0),

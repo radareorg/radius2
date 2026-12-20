@@ -1,20 +1,3 @@
-//use crate::state::State;
-
-// #[test]
-// looper is broken cuz of the weird disassembly crash
-// fn looper() {
-//     use crate::radius::{Radius, RadiusOption};
-
-//     let options = [RadiusOption::Sims(false)]; // RadiusOption::Debug(true));
-//     let mut radius = Radius::new_with_options(Some("../tests/looper"), &options);
-//     let state = radius.call_state(0x100003f4c);
-//     //let state = radius.entry_state(&vec!("looper".to_owned()), &vec!());
-//     let new_state = radius.run_until(state, 0x100003fb4, &[]).unwrap();
-//     let x0 = new_state.registers.get("x0");
-//     println!("{:?}", x0);
-//     assert_eq!(x0.as_u64(), Some(1837180037));
-// }
-
 #[test]
 fn hello() {
     use crate::radius::{Radius, RadiusOption};
@@ -162,11 +145,6 @@ fn unbreakable() {
     assert_eq!(flag, "CTF{0The1Quick2Brown3Fox4Jumped5Over6The7Lazy8Fox9}");
 }
 
-/*fn callback(state: &mut State) -> bool {
-    //println!("state: {:?}", state);
-    true
-}*/
-
 #[test]
 fn fileread() {
     use crate::radius::{Radius, RadiusOption};
@@ -201,20 +179,14 @@ fn format() {
     let main = radius.r2api.get_address("main").unwrap();
     let mut state = radius.call_state(main);
 
-    //let buf_addr = state.memory_alloc(&vc(100));
     let fmt_addr = state.memory_alloc(&vc(100));
 
     let dx = state.symbolic_value("dx", 8);
-    //state.assert_value(&dx.eq(&vc('x' as u64)));
 
     // symbolic format
     let fmt = [vc('%' as u64), dx, vc(0)];
     state.memory_write(&fmt_addr, &fmt, &vc(8));
 
-    //state.memory_write_string(fmt_addr.as_u64().unwrap(), "%02x");
-    //state.memory_write_string(buf_addr.as_u64().unwrap(), "cool");
-
-    //state.memory_write_value(&buf_addr, &vc(17492), 4);
     let data = format::format(&mut state, &[fmt_addr, vc(17499)]);
     let value = state.pack(&data);
     state.assert(&value.slice(31, 0).eq(&vc(0x62353434)));
@@ -244,9 +216,6 @@ fn symmem() {
     );
 
     let x = state.bv("x", 64);
-    //x.ult(&state.bvv(-1 as i64 as u64, 64)).assert();
-    //x.ugt(&state.bvv(40, 64)).assert();
-    //println!("x: {:?}", state.solver.max(&x));
 
     let sentence = String::from("this is my string it is a good string I think");
     state.memory.write_string(0x100000, sentence.as_str());
@@ -261,16 +230,11 @@ fn symmem() {
         false,
     );
 
-    //println!("index is {:?}", index);
-
     if let Value::Symbolic(ind, _t) = index {
         state.solver.push();
         ind._eq(&state.bvv(0x10000a, 64)).assert();
-        //println!("{:?}", state.memory.read_string(0x100000, 48));
         state.solver.pop();
     }
-
-    //return;
 
     let sentence1 = "elephant";
     let _sentence2 = "alephant";
@@ -298,12 +262,10 @@ fn symmem() {
     state.memory_write_value(&atoi_addr, &numstr, len as usize);
     let num = atoi_helper(&mut state, &atoi_addr, &Value::Concrete(2, 0), 32); //numstr);
     state.assert(&num.sgt(&Value::Concrete(110i64 as u64, 0)));
-    //println!("num: {:?}", num);
     println!("atoi: {:?}", state.evaluate_string(&numstr));
 
     let itoa_addr = Value::Concrete(0x300000, 0);
     let citoa_val = Value::Concrete(0x003239343731, 0);
-    //let itoa_val = Value::Concrete(0x4454, 0);
     let itoa_val = state.symbolic_value("itoa", 32);
     itoa_helper(
         &mut state,
@@ -317,16 +279,8 @@ fn symmem() {
     state.assert(&ibv.eq(&citoa_val));
     println!("itoa: {:?}", state.eval(&itoa_val));
 
-    //println!("cmp: {:?}", cmp);
-
-    /*println!("good: {:?}", index);
-    if let Value::Concrete(good) = index {
-        println!("good: {:?}, {:?}", index, sentence.get(..good as usize));
-    }*/
-
     let len: usize = 8;
     let bv = state.bv("flag", 8 * len as u32);
-    //bv._eq(&state.bvv(3, 64)).not().assert();
 
     state.registers.set("rdi", Value::Symbolic(bv.clone(), 0));
 
@@ -334,8 +288,6 @@ fn symmem() {
 
     let eax = new_state.registers.get("rax");
 
-    //println!("eax: {:?}", eax);
-    //eax.as_bv().unwrap()._eq(&new_state.bvv(7, 64)).assert();
     println!("val: {:?} {:?}", new_state.eval(&eax), eax);
 
     radius.r2api.close();
@@ -351,7 +303,6 @@ fn ioscrackme() {
         &[RadiusOption::Debug(true)],
     );
 
-    //radius.set_option("asm.arch", "arm.v35");
     let len: usize = 16;
 
     let validate = radius.r2api.get_address("sym._validate").unwrap();
@@ -523,7 +474,6 @@ fn delay_slots() {
     }
     assert!(found);
 }
-
 
 #[test]
 fn esil_stack_widths() {

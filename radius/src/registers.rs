@@ -83,8 +83,6 @@ impl Registers {
             .reg_info
             .sort_by(|a, b| b.size.partial_cmp(&a.size).unwrap());
 
-        //let clear_upper = r2api.clear_upper_bits();
-
         let mut registers = Registers {
             solver: btor.clone(),
             r2api: r2api.clone(),
@@ -301,17 +299,17 @@ impl Registers {
                 (Value::Concrete(new, t1), Value::Symbolic(old, _t2)) => {
                     new_sym = self.solver.bvv(new, size as u32);
                     old_sym = old;
-                    taint = t1; // | t2;
+                    taint = t1;
                 }
                 (Value::Symbolic(new, t1), Value::Concrete(old, _t2)) => {
                     old_sym = self.solver.bvv(old, bound_size);
                     new_sym = new;
-                    taint = t1; // | t2;
+                    taint = t1;
                 }
                 (Value::Symbolic(new, t1), Value::Symbolic(old, _t2)) => {
                     old_sym = old;
                     new_sym = new;
-                    taint = t1; // | t2;
+                    taint = t1;
                 }
             }
 

@@ -1,6 +1,4 @@
 use std::collections::BTreeMap;
-//use ahash::AHashMap;
-//type HashMap<P, Q> = AHashMap<P, Q>;
 
 use crate::r2_api::{Endian, R2Api, STACK_SIZE, STACK_START};
 use crate::solver::Solver;
@@ -8,14 +6,11 @@ use crate::value::Value;
 use std::mem;
 
 pub const READ_CACHE: usize = 256;
-// const LEN_MAX: u64 = 65536;
 
 // one day I will make a reasonable heap impl
 // today is not that day
 const HEAP_START: u64 = 0x40000000;
 const HEAP_SIZE: u64 = 0x040000;
-// const HEAP_CANARY_SIZE: u64 = 0x10;
-// const HEAP_CHUNK: u64 = 0x100;
 const ALIGN: u64 = 16;
 
 // i think these are different on darwin
@@ -35,7 +30,6 @@ pub struct Memory {
     // TODO refactor merge to make this private
     pub mem: BTreeMap<u64, Vec<Value>>,
     heap: Heap,
-    //heap_canary: Value,
     pub bits: u64,
     pub endian: Endian,
     pub segs: Vec<MemorySegment>,
@@ -86,15 +80,11 @@ impl Memory {
             bin.bits
         };
 
-        //let heap_canary = Value::Symbolic(
-        //    btor.bv("heap_canary", HEAP_CANARY_SIZE as u32), 0);
-
         Memory {
             solver: btor,
             r2api: r2api.clone(),
             mem: BTreeMap::new(),
             heap: Heap::new(HEAP_START, HEAP_SIZE),
-            //heap_canary,
             bits,
             endian: Endian::from_string(endian),
             segs,
@@ -109,8 +99,6 @@ impl Memory {
         let len = len + if len % ALIGN != 0 { ALIGN - len % ALIGN } else { 0 };
 
         let addr = self.heap.alloc(len);
-        //let canary = self.heap_canary.clone();
-        //self.write_value(addr, &canary, HEAP_CANARY_SIZE as usize);
         addr
     }
 
@@ -186,7 +174,6 @@ impl Memory {
     }
 
     pub fn add_stack(&mut self) {
-        //self.mem.insert(STACK_START+STACK_SIZE/2, vec![Value::Concrete(0, 0); READ_CACHE]);
         self.add_segment("stack", STACK_START, STACK_SIZE, "rw--");
     }
 
@@ -272,7 +259,6 @@ impl Memory {
                     let cond = Value::Symbolic(addr._eq(&bv), *t);
                     value = solver.conditional(&cond, &read_val, &value);
                 }
-                //println!("value: {:?}", value);
                 value
             }
         }
@@ -383,7 +369,6 @@ impl Memory {
         reverse: bool,
         solver: &mut Solver,
     ) -> Value {
-        //let mut search_data = self.read_sym_len(addr, length);
         let len = solver.max_value(length) as usize;
 
         // concrete needle ends at null
@@ -424,7 +409,6 @@ impl Memory {
             result = solver.conditional(&new_cond, &pos_val, &result);
             found = value.eq(needle) | found;
 
-            // println!("result {:?} {:?} {:?}", result, value, needle);
             if let Value::Concrete(res, _t) = &result {
                 if *res != 0 {
                     break;
@@ -534,7 +518,6 @@ impl Memory {
                 self.mem.entry(caddr).or_insert(vals)
             } else {
                 let bytes = self.r2api.read(caddr, READ_CACHE).unwrap();
-                // println!("{:x} {:?}", caddr, bytes);
                 let vals = bytes
                     .iter()
                     .map(|b| Value::Concrete(*b as u64, 0))
@@ -667,7 +650,6 @@ impl Memory {
                 let datum = new_data.get(count).unwrap();
                 match &datum {
                     Value::Symbolic(val, t) => {
-                        //let trans_val = self.solver.translate(val).unwrap();
 
                         if sym_val.get_width() == 1 {
                             sym_val = val.slice(7, 0);
@@ -705,7 +687,6 @@ impl Memory {
 
     /// Unpack the Value into `length` bytes and store them in the `data` ref
     pub fn unpack(&self, value: &Value, length: usize, data: &mut [Value]) {
-        //let mut data: Vec<Value> = Vec::with_capacity(length);
         if length == 0 {
             return;
         }
@@ -719,7 +700,6 @@ impl Memory {
             }
             Value::Symbolic(val, t) => {
                 for count in 0..length {
-                    //let trans_val = self.solver.translate(&val).unwrap();
                     let bv = val.slice(((count as u32) + 1) * 8 - 1, (count as u32) * 8);
                     data[count] = Value::Symbolic(bv, *t);
                 }
@@ -728,7 +708,6 @@ impl Memory {
         if self.endian == Endian::Big {
             data.reverse();
         }
-        //data
     }
 
     pub fn addresses(&self) -> Vec<u64> {
