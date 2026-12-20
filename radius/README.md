@@ -25,6 +25,8 @@ $ r2pm -ci radius2
 
 Or do it with `cargo install radius2` or include radius2 as a dependency using `radius2 = "1.0.27"`
 
+To build this checkout with the maintained Boolector fork, run `cargo install --locked --path radius` from the workspace root. Linux and macOS builds use the included native sources. See the [solver maintenance guide](../vendor/README.md) for offline builds, tests and Windows requirements.
+
 ### Supported Architectures
 
 - **x86**
