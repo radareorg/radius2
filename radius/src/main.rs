@@ -34,20 +34,18 @@ macro_rules! collect {
     };
 }
 
-fn show(bs: &[u8]) -> String {
-    if let Ok(s) = String::from_utf8(bs.to_owned()) {
-        s
-    } else {
-    let mut visible = String::new();
-        for &b in bs {
-            let part: Vec<u8> = escape_default(b).collect();
-            visible.push_str(str::from_utf8(&part).unwrap());
+fn show(bytes: &[u8], quoted: bool) -> String {
+    match (str::from_utf8(bytes), quoted) {
+        (Ok(text), true) => format!("{text:?}"),
+        (Ok(text), false) => text.to_owned(),
+        (Err(_), _) => {
+            let escaped: String = bytes.iter().copied().flat_map(escape_default).map(char::from).collect();
+            if quoted { format!(r#""{escaped}""#) } else { escaped }
         }
-        visible
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct JsonOutput {
     pub symbols: HashMap<String, String>,
     pub stdout: String,
@@ -355,13 +353,8 @@ fn main() {
     let profile = occurs!(matches, "profile");
     let fuzz = occurs!(matches, "fuzz");
     let all_sims = !no_sims && libpaths.is_empty();
-    let mut json_out = JsonOutput {
-        symbols: HashMap::new(),
-        stdout: String::from(""),
-        stderr: String::from(""),
-    };
-
     let do_json = occurs!(matches, "json");
+    let mut json_out = JsonOutput::default();
 
     let plugins = occurs!(matches, "plugins") || occurs!(matches, "ghidra")
         || matches
@@ -783,32 +776,20 @@ fn main() {
                 println!()
             };
             for symbol in symbol_names {
-                let val = Value::Symbolic(end_state.translate(&symbol_map[symbol]).unwrap(), 0);
-
-                if let Some(bv) = end_state.solver.eval_to_bv(&val) {
-                    let str_opt = end_state.evaluate_string_bv(&bv);
-                    let sym_type = symbol_types[symbol];
-                    let hex = end_state.solver.hex_solution(&bv).unwrap_or_default();
-                    if !do_json {
-                        if sym_type == "str" && str_opt.is_some() {
-                            println!("  {} : {:?}", symbol.green(), str_opt.unwrap());
-                        } else if sym_type == "str" {
-                            let bytes = end_state.evaluate_bytes_bv(&bv).unwrap();
-                            println!("  {} : \"{}\"", symbol.green(), show(&bytes));
-                        } else {
-                            println!("  {} : 0x{}", symbol.green(), hex);
-                        }
-                    } else {
-                        json_out
-                            .symbols
-                            .insert(symbol.to_owned().to_owned(), hex.to_owned());
-                    }
-                } else if !do_json {
-                    println!("  {} : no satisfiable value", symbol.red());
+                let bv = end_state.translate(&symbol_map[symbol]).unwrap();
+                if do_json {
+                    let hex = end_state.solver.hex_solution(&bv).unwrap_or_else(|| "unsat".into());
+                    json_out.symbols.insert(symbol.to_owned(), hex);
+                    continue;
+                }
+                let display = if symbol_types[symbol] == "str" {
+                    end_state.evaluate_bytes_bv(&bv).map(|bytes| show(&bytes, true))
                 } else {
-                    json_out
-                        .symbols
-                        .insert(symbol.to_owned().to_owned(), "unsat".to_owned());
+                    end_state.solver.hex_solution(&bv).map(|hex| format!("0x{hex}"))
+                };
+                match display {
+                    Some(text) => println!("  {} : {}", symbol.green(), text),
+                    None => println!("  {} : no satisfiable value", symbol.red()),
                 }
             }
             if !do_json {
@@ -819,35 +800,19 @@ fn main() {
                 println!("solve time:\t{}", solve_start.elapsed().as_micros());
             }
 
-            // dump program output
-            let head = "=".repeat(37);
-            let foot = "=".repeat(80);
-            if occurs!(matches, "stdout") {
-                let out = show(&end_state.dump_file_bytes(1));
-                if !do_json {
-                    println!(
-                        "{}stdout{}\n{}\n{}",
-                        head.blue(),
-                        head.blue(),
-                        out,
-                        foot.blue()
-                    );
-                } else {
-                    json_out.stdout = out;
-                }
-            }
-            if occurs!(matches, "stderr") {
-                let out = show(&end_state.dump_file_bytes(2));
-                if !do_json {
-                    println!(
-                        "{}stderr{}\n{}\n{}",
-                        head.red(),
-                        head.red(),
-                        out,
-                        foot.red()
-                    );
-                } else {
-                    json_out.stderr = out;
+            for (name, fd, color, destination) in [
+                ("stdout", 1, Color::Blue, &mut json_out.stdout),
+                ("stderr", 2, Color::Red, &mut json_out.stderr),
+            ] {
+                if occurs!(matches, name) {
+                    let text = show(&end_state.dump_file_bytes(fd), false);
+                    if do_json {
+                        *destination = text;
+                    } else {
+                        let head = "=".repeat(37).color(color);
+                        let foot = "=".repeat(80).color(color);
+                        println!("{head}{name}{head}\n{text}\n{foot}");
+                    }
                 }
             }
         }
@@ -928,4 +893,16 @@ fn main() {
     }
 
     radius.close();
+}
+
+#[test]
+fn cli_output_preserves_text_and_escapes_binary() {
+    assert_eq!(show(b"hello\n", false), "hello\n");
+    assert_eq!(show(b"hello\n", true), r#""hello\n""#);
+    assert_eq!(show(&[255, 0], false), r"\xff\x00");
+    assert_eq!(show(&[255, 0], true), r#""\xff\x00""#);
+    let output = JsonOutput { stdout: show(&[255], false), ..Default::default() };
+    assert_eq!(serde_json::to_value(output).unwrap(), serde_json::json!({
+        "symbols": {}, "stdout": r"\xff", "stderr": ""
+    }));
 }
