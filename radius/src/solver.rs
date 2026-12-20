@@ -265,18 +265,12 @@ impl Solver {
         self.assertions.clear();
     }
 
-    // evaluate and constrain the symbol to the value
-    pub fn evalcon(&mut self, lbv: &BitVec) -> Option<u64> {
-        // TODO this is a stupid fix to 128 bit float reg evalcon-ing
-        // all of this code needs to be reorganized around Values instead of
-        // returning u64s, except for circumstances explicitly involving addresses
-        let bv = if lbv.get_width() <= 64 {
-            lbv.to_owned()
-        } else {
-            lbv.slice(63, 0)
-        };
-
-        let value = self.model(&bv).ok()?.as_u64()?;
+    /// Constrain a scalar. Callers must explicitly slice wider terms.
+    pub fn evalcon(&mut self, bv: &BitVec) -> Option<u64> {
+        if bv.get_width() > 64 {
+            return None;
+        }
+        let value = self.model(bv).ok()?.as_u64()?;
         self.assert_bv(&bv._eq(&self.bvv(value, bv.get_width())));
         Some(value)
     }
@@ -373,12 +367,14 @@ impl Solver {
         Some(self.model(bv).ok()?.as_01x_str().replace('x', "0"))
     }
 
-    /// Return complete bytes in display order, ignoring any trailing partial byte.
+    /// Big-endian bytes with zero padding in the most significant partial byte.
     pub fn solution_bytes(&self, bv: &BitVec) -> Option<Vec<u8>> {
         let model = self.model(bv).ok()?;
-        let (bytes, _) = model.as_01x_str().as_bytes().as_chunks::<8>();
-        bytes
-            .iter()
+        model
+            .as_01x_str()
+            .as_bytes()
+            .rchunks(8)
+            .rev()
             .map(|bits| {
                 bits.iter().try_fold(0u8, |byte, bit| match bit {
                     b'0' | b'x' => Some(byte << 1),

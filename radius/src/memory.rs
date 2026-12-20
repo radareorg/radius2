@@ -252,7 +252,7 @@ impl Memory {
                 let mut value = Value::Symbolic(solver.bvv(0, 64), 0);
                 for a in addrs {
                     let read_val = self.read_value(a, len);
-                    let bv = solver.bvv(a, 64);
+                    let bv = solver.bvv(a, addr.get_width());
                     let cond = Value::Symbolic(addr._eq(&bv), *t);
                     value = solver.conditional(&cond, &read_val, &value);
                 }
@@ -304,7 +304,7 @@ impl Memory {
                         new_vals = read_vals;
                     } else {
                         for count in 0..len {
-                            let bv = solver.bvv(a, 64);
+                            let bv = solver.bvv(a, addr.get_width());
                             let cond = Value::Symbolic(addr._eq(&bv), *t);
                             let value =
                                 solver.conditional(&cond, &read_vals[count], &values[count]);
@@ -640,40 +640,18 @@ impl Memory {
 
         // if length > 64 bits use sym to cheat
         if length > 8 || new_data.iter().any(|x| x.is_symbolic()) {
-            // this value isn't used, idk
-            let mut sym_val = self.solver.bvv(0, 1);
-
-            for count in 0..length {
-                let datum = new_data.get(count).unwrap();
-                match &datum {
-                    Value::Symbolic(val, t) => {
-                        if sym_val.get_width() == 1 {
-                            sym_val = val.slice(7, 0);
-                        } else {
-                            sym_val = val.slice(7, 0).concat(&sym_val);
-                        }
-
-                        taint |= t;
-                    }
-                    Value::Concrete(val, t) => {
-                        let new_val = self.solver.bvv(*val, 8);
-
-                        if sym_val.get_width() == 1 {
-                            sym_val = new_val;
-                        } else {
-                            sym_val = new_val.concat(&sym_val);
-                        }
-
-                        taint |= t;
-                    }
-                }
+            let mut sym_val = self.solver.to_bv(&new_data[0], 8);
+            taint = new_data[0].get_taint();
+            for datum in &new_data[1..] {
+                sym_val = self.solver.to_bv(datum, 8).concat(&sym_val);
+                taint |= datum.get_taint();
             }
             Value::Symbolic(sym_val, taint)
         } else {
             let mut con_val: u64 = 0;
             for (count, datum) in new_data.iter().enumerate() {
                 if let Value::Concrete(val, t) = datum {
-                    con_val += val << (8 * count);
+                    con_val |= (val & 0xff) << (8 * count);
                     taint |= t;
                 }
             }
@@ -690,12 +668,18 @@ impl Memory {
         for (index, byte) in data[..length].iter_mut().enumerate() {
             let shift = 8 * index as u32;
             *byte = match value {
-                Value::Concrete(val, t) => Value::Concrete(val.wrapping_shr(shift) & 0xff, *t),
-                Value::Symbolic(val, t) => Value::Symbolic(val.slice(shift + 7, shift), *t),
+                Value::Concrete(val, t) => {
+                    Value::Concrete(val.checked_shr(shift).unwrap_or(0) & 0xff, *t)
+                }
+                Value::Symbolic(val, t) if shift < val.get_width() => {
+                    let width = (val.get_width() - shift).min(8);
+                    Value::Symbolic(val.slice(shift + width - 1, shift).uext(8 - width), *t)
+                }
+                Value::Symbolic(_, t) => Value::Concrete(0, *t),
             };
         }
         if self.endian == Endian::Big {
-            data.reverse();
+            data[..length].reverse();
         }
     }
 

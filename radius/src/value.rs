@@ -529,19 +529,9 @@ impl Value {
             (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
                 Value::Concrete((a == b) as u64, *t1 | *t2)
             }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                if a.is_const() {
-                    Value::Concrete((a.as_u64().unwrap() == *b) as u64, *t1 | *t2)
-                } else {
-                    Value::Concrete(0, *t1 | *t2)
-                }
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                if b.is_const() {
-                    Value::Concrete((b.as_u64().unwrap() == *a) as u64, *t1 | *t2)
-                } else {
-                    Value::Concrete(0, *t1 | *t2)
-                }
+            (Value::Symbolic(bits, t1), Value::Concrete(n, t2))
+            | (Value::Concrete(n, t2), Value::Symbolic(bits, t1)) => {
+                Value::Concrete((bits.as_u64() == Some(*n)) as u64, *t1 | *t2)
             }
             (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
                 Value::Concrete((a == b) as u64, *t1 | *t2)
@@ -639,45 +629,40 @@ impl Value {
 
     #[inline]
     pub fn uext(&self, rhs: &Value) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                Value::Concrete(a & ((1 << b) - 1), *t1 | *t2)
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bits = if *b <= 64 { *b } else { 64 };
-                Value::Symbolic(a.slice(*b as u32 - 1, 0).uext(64 - bits as u32), *t1 | *t2)
-            }
-            (Value::Concrete(a, t), Value::Symbolic(_b, _t)) => {
-                // uh hopefully this doesnt happen
-                Value::Concrete(*a, *t)
-            }
-            (Value::Symbolic(a, t), Value::Symbolic(_b, _t)) => {
-                // uh hopefully this doesnt happen
-                let szdiff = 64 - a.get_width();
-                Value::Symbolic(a.uext(szdiff), *t)
-            }
-        }
+        self.extend_word(rhs, false)
     }
 
     #[inline]
     pub fn sext(&self, rhs: &Value) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                let szdiff = 64 - *b as i64;
-                Value::Concrete((((*a as i64) << szdiff) >> szdiff) as u64, *t1 | *t2)
+        self.extend_word(rhs, true)
+    }
+
+    // ESIL specifies the source width, Boolector takes the number of added bits.
+    fn extend_word(&self, rhs: &Value, signed: bool) -> Value {
+        let taint = self.get_taint() | rhs.get_taint();
+        let width = rhs.as_u64().unwrap_or(64).min(64) as u32;
+        if width == 0 {
+            return Value::Concrete(0, taint);
+        }
+        match self {
+            Value::Concrete(value, _) => {
+                let shift = 64 - width;
+                let result = if signed {
+                    (((value << shift) as i64) >> shift) as u64
+                } else {
+                    value & rot_mask(width)
+                };
+                Value::Concrete(result, taint)
             }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => Value::Symbolic(
-                a.slice(*b as u32 - 1, 0).sext(64 - (*b % 64) as u32),
-                *t1 | *t2,
-            ),
-            (Value::Concrete(a, t), Value::Symbolic(_b, _t)) => {
-                // uh hopefully this doesnt happen
-                Value::Concrete(*a, *t)
-            }
-            (Value::Symbolic(a, t), Value::Symbolic(_b, _t)) => {
-                // uh hopefully this doesnt happen
-                let szdiff = 64 - a.get_width();
-                Value::Symbolic(a.sext(szdiff), *t)
+            Value::Symbolic(value, _) => {
+                let width = width.min(value.get_width());
+                let low = value.slice(width - 1, 0);
+                let result = if signed {
+                    low.sext(64 - width)
+                } else {
+                    low.uext(64 - width)
+                };
+                Value::Symbolic(result, taint)
             }
         }
     }
@@ -716,7 +701,7 @@ impl Value {
         match self {
             Value::Concrete(_a, _t) => self.to_owned(),
             Value::Symbolic(a, t) => {
-                if let Some(v) = a.as_u64() {
+                if let Some(v) = a.as_u64().filter(|_| a.get_width() <= 64) {
                     Value::Concrete(v, *t)
                 } else {
                     self.to_owned()

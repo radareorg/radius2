@@ -513,3 +513,60 @@ fn esil_stack_widths() {
         }
     }
 }
+
+#[test]
+fn signed_unsigned_word_boundaries_preserve_taint() {
+    use crate::{solver::Solver, Value};
+    let solver = Solver::default();
+    for width in [1, 8, 16, 32, 64] {
+        let input = 1u64 << (width - 1);
+        let size = Value::Concrete(width as u64, 2);
+        for value in [
+            Value::Concrete(input, 1),
+            Value::Symbolic(solver.bvv(input, width), 1),
+        ] {
+            let signed = value.sext(&size);
+            let unsigned = value.uext(&size);
+            assert_eq!(
+                solver.eval(&signed),
+                Some(Value::Concrete(0u64.wrapping_sub(input), 3))
+            );
+            assert_eq!(solver.eval(&unsigned), Some(Value::Concrete(input, 3)));
+            assert_eq!(signed.size(), 64);
+            assert_eq!(unsigned.size(), 64);
+        }
+    }
+}
+
+#[test]
+fn wide_values_round_trip_in_both_byte_orders() {
+    use crate::{r2_api::Endian, solver::Incomplete, Radius, Value};
+    let mut state = Radius::new("../tests/hello").entry_state();
+    let wide = state.bvv(1, 1).concat(&state.bvv(0x0203040506070809, 64));
+    let value = Value::Symbolic(wide.clone(), 5);
+    assert_eq!(state.solver.evalcon(&wide), None);
+    assert!(state.solver.assertions.is_empty());
+    assert_eq!(
+        state.solver.enumerate(&wide).incomplete,
+        Some(Incomplete::Width(65))
+    );
+    assert_eq!(
+        state.solver.hex_solution(&wide).unwrap(),
+        "010203040506070809"
+    );
+    let mut expected = (1..=9).collect::<Vec<u8>>();
+    for endian in [Endian::Big, Endian::Little] {
+        state.memory.endian = endian;
+        assert_eq!(state.evaluate_bytes_bv(&wide).unwrap(), expected);
+        let mut bytes = vec![Value::default(); 10];
+        state.memory.unpack(&value, 9, &mut bytes);
+        assert_eq!(bytes[9], Value::default());
+        for (byte, &n) in bytes.iter().zip(&expected) {
+            assert_eq!(byte.as_u64(), Some(n.into()));
+            assert_eq!(byte.get_taint(), 5);
+        }
+        let packed = state.memory.pack(&bytes[..9]).as_bv().unwrap();
+        assert_eq!(state.evaluate_bytes_bv(&packed).unwrap(), expected);
+        expected.reverse();
+    }
+}
