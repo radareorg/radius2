@@ -70,7 +70,9 @@ impl SimFilesytem {
         }
 
         let fd = self.files.len();
-        let content = fs::read(path).ok()?.into_iter()
+        let content = fs::read(path)
+            .ok()?
+            .into_iter()
             .map(|byte| Value::Concrete(byte as u64, 0))
             .collect();
         self.files.push(SimFile {

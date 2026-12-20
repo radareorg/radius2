@@ -1,4 +1,4 @@
-use crate::r2_api::{AliasInfo, R2Api, RegisterInfo, is_sbpf_arch};
+use crate::r2_api::{is_sbpf_arch, AliasInfo, R2Api, RegisterInfo};
 use crate::solver::Solver;
 use crate::value::{vc, Value};
 use std::collections::HashMap;

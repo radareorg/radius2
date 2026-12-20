@@ -402,8 +402,7 @@ impl State {
         if self.check && self.check_crash(address, length, 'r') {
             return;
         }
-        self
-            .memory
+        self.memory
             .write_sym_len(address, values, length, &mut self.solver);
 
         if DO_EVENT_HOOKS && self.has_event_hooks && (address.is_symbolic() || length.is_symbolic())
@@ -455,8 +454,7 @@ impl State {
             return;
         }
 
-        self
-            .memory
+        self.memory
             .write_sym(address, value, length, &mut self.solver);
 
         if DO_EVENT_HOOKS && self.has_event_hooks && address.is_symbolic() {
@@ -770,7 +768,7 @@ impl State {
             };
 
             for i in 0..READ_CACHE {
-                if newvec.len() > i && curvec.len() > i {   
+                if newvec.len() > i && curvec.len() > i {
                     newvec[i] = state.cond(&asserted, &curvec[i], &newvec[i]);
                 }
             }
@@ -793,7 +791,7 @@ impl State {
         for file in &state.filesystem.files {
             for cfile in &mut self.filesystem.files {
                 if file.path == cfile.path {
-                    let mlen = if file.content.len() > cfile.content.len() { 
+                    let mlen = if file.content.len() > cfile.content.len() {
                         file.content.len()
                     } else {
                         cfile.content.len()

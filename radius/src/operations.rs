@@ -262,7 +262,9 @@ impl Operations {
 #[inline]
 pub fn get_size(state: &mut State) -> u32 {
     match state.stack.last() {
-        Some(StackItem::StackRegister(index)) => state.registers.indexes[*index].reg_info.size as u32,
+        Some(StackItem::StackRegister(index)) => {
+            state.registers.indexes[*index].reg_info.size as u32
+        }
         _ => state.memory.bits as u32,
     }
 }
@@ -305,7 +307,12 @@ pub fn signed_sized(value: Value, sz: usize) -> Value {
 
 /// division and modulo by zero push 0 like r2 does
 #[inline]
-pub fn div_by_zero_checked(state: &mut State, dst: Value, src: Value, op: fn(Value, Value) -> Value) -> Value {
+pub fn div_by_zero_checked(
+    state: &mut State,
+    dst: Value,
+    src: Value,
+    op: fn(Value, Value) -> Value,
+) -> Value {
     match &src {
         Value::Concrete(0, t) => Value::Concrete(0, dst.get_taint() | t),
         Value::Concrete(_, _) => op(dst, src),
@@ -393,9 +400,10 @@ pub fn do_poke(state: &mut State, addr: Value, value: Value, n: usize) {
     };
 
     if let Some(cond) = &state.condition.to_owned() {
-        let cond_value = state
-            .solver
-            .conditional(&Value::Symbolic(cond.to_owned(), 0), &value, &prev);
+        let cond_value =
+            state
+                .solver
+                .conditional(&Value::Symbolic(cond.to_owned(), 0), &value, &prev);
         state.memory_write_value(&addr, &cond_value, n);
     } else {
         state.memory_write_value(&addr, &value, n);
@@ -452,7 +460,11 @@ fn resolve_stack_item(state: &mut State, item: StackItem, set_size: bool, sign_e
         }
         if width < SIZE as u32 {
             let extra = SIZE as u32 - width;
-            let extended = if sign_ext { bits.sext(extra) } else { bits.uext(extra) };
+            let extended = if sign_ext {
+                bits.sext(extra)
+            } else {
+                bits.uext(extra)
+            };
             return Value::Symbolic(extended, *taint);
         }
     }
@@ -506,7 +518,7 @@ pub fn do_equal(state: &mut State, reg: StackItem, value: Value, set_esil: bool)
                 match &value {
                     Value::Symbolic(bv, taint) => {
                         Value::Symbolic(bv.uext((size - value_width) as u32), *taint)
-                    },
+                    }
                     Value::Concrete(val, taint) => {
                         // Mask concrete value to ensure it fits in the register size
                         let mask = if size >= 64 {
@@ -525,9 +537,11 @@ pub fn do_equal(state: &mut State, reg: StackItem, value: Value, set_esil: bool)
         if let Some(cond) = &state.condition {
             state.registers.set_value(
                 index,
-                state
-                    .solver
-                    .conditional(&Value::Symbolic(cond.to_owned(), 0), &extended_value, &prev),
+                state.solver.conditional(
+                    &Value::Symbolic(cond.to_owned(), 0),
+                    &extended_value,
+                    &prev,
+                ),
             );
         } else {
             state.registers.set_value(index, extended_value);
@@ -880,7 +894,11 @@ pub fn do_operation(state: &mut State, operation: &Operations) {
         Operations::CountLeadingZeros => {
             let arg1 = pop_value(state, false, false);
             let width = pop_concrete(state, false, false).min(64);
-            let mask = if width >= 64 { u64::MAX } else { (1 << width) - 1 };
+            let mask = if width >= 64 {
+                u64::MAX
+            } else {
+                (1 << width) - 1
+            };
             match arg1 & vc(mask) {
                 Value::Concrete(val, t) => {
                     let clz = if val != 0 {

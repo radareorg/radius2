@@ -231,14 +231,14 @@ pub struct DisasmSearchResult {
     pub addr: u64,
     pub size: u64,
     pub opstr: String,
-    pub r#type: String
+    pub r#type: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisasmSearchResults {
     pub cmd: String,
     pub arg: String,
-    pub result: Vec<DisasmSearchResult>
+    pub result: Vec<DisasmSearchResult>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -533,7 +533,10 @@ impl R2Api {
     }
 
     /// Open radare2 and return startup and metadata errors to the caller.
-    pub fn try_new<T: AsRef<str>>(filename: Option<T>, opts: Option<Vec<&'static str>>) -> R2Result<Self> {
+    pub fn try_new<T: AsRef<str>>(
+        filename: Option<T>,
+        opts: Option<Vec<&'static str>>,
+    ) -> R2Result<Self> {
         let options = opts.map(|args| R2PipeSpawnOptions {
             exepath: "r2".to_owned(),
             args,
@@ -541,10 +544,14 @@ impl R2Api {
         let r2pipe = match filename {
             None => R2Pipe::open(),
             Some(name) => R2Pipe::spawn(name, options),
-        }.map_err(|e| format!("opening radare2 failed: {e}"))?;
+        }
+        .map_err(|e| format!("opening radare2 failed: {e}"))?;
 
         // The pipe is single-threaded. Existing callers share this public handle.
-        #[expect(clippy::arc_with_non_send_sync, reason = "preserve the public R2Api::r2p type")]
+        #[expect(
+            clippy::arc_with_non_send_sync,
+            reason = "preserve the public R2Api::r2p type"
+        )]
         let r2p = Arc::new(Mutex::new(r2pipe));
         let mut r2api = R2Api {
             r2p,
@@ -574,7 +581,10 @@ impl R2Api {
     }
 
     pub fn cmd(&mut self, cmd: &str) -> R2Result<String> {
-        self.r2p.lock().map_err(|e| e.to_string())?.cmd(cmd)
+        self.r2p
+            .lock()
+            .map_err(|e| e.to_string())?
+            .cmd(cmd)
             .map_err(|e| format!("radare2 command {cmd:?} failed: {e}"))
     }
 
@@ -820,7 +830,7 @@ impl R2Api {
         // simple as that?
         let ret = self.ccmd("pae ret")?;
         if ret.is_empty() {
-            if is_sbpf_arch(&self.info.bin.arch) || self.info.bin.arch == "bpf"{
+            if is_sbpf_arch(&self.info.bin.arch) || self.info.bin.arch == "bpf" {
                 Ok("8,sp,+=,sp,[8],pc,=".to_owned())
             } else {
                 Err("no ret instruction".to_owned())
@@ -946,10 +956,7 @@ impl R2Api {
                     f64::to_bits(context[reg].parse::<f64>().unwrap_or(0.0)),
                 );
             } else if !context[reg].starts_with("[") {
-                newcon.insert(
-                    reg.to_owned(),
-                    context[reg].parse::<u64>().unwrap_or(0),
-                );
+                newcon.insert(reg.to_owned(), context[reg].parse::<u64>().unwrap_or(0));
             }
         }
         newcon
@@ -962,7 +969,9 @@ impl R2Api {
     // is.j returns a weird format
     pub fn get_symbol(&mut self, addr: u64) -> R2Result<Symbol> {
         let mut symbols: HashMap<String, Symbol> = self.cached_json(&format!("is.j @ {}", addr))?;
-        symbols.remove("symbols").ok_or_else(|| "symbol not found".to_owned())
+        symbols
+            .remove("symbols")
+            .ok_or_else(|| "symbol not found".to_owned())
     }
 
     pub fn get_symbols(&mut self) -> R2Result<Vec<Symbol>> {

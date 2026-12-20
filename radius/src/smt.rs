@@ -214,7 +214,11 @@ impl<'a> Query<'a> {
                     let n = x.get_a_solution().as_u64().ok_or("model unavailable")?;
                     model.insert(
                         name,
-                        format!("0x{:0width$x}", n, width = (x.get_width() as usize).div_ceil(4)),
+                        format!(
+                            "0x{:0width$x}",
+                            n,
+                            width = (x.get_width() as usize).div_ceil(4)
+                        ),
                     );
                 }
                 json!({"status":"sat","model":model})

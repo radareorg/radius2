@@ -388,7 +388,10 @@ fn esil_ops() {
         ("0,5,%", &[0]),
         ("0,5,~/", &[0]),
         ("0,5,~%", &[0]),
-        ("0x8000000000000000,0xffffffffffffffff,SWAP,~/", &[0x8000000000000000]),
+        (
+            "0x8000000000000000,0xffffffffffffffff,SWAP,~/",
+            &[0x8000000000000000],
+        ),
         ("1,0x80000000,ASR", &[0x40000000]),
         ("4,0x12345678,ROR", &[0x8000000001234567]),
         ("4,0x12345678,ROL", &[0x123456780]),
@@ -399,7 +402,10 @@ fn esil_ops() {
         ("0,rax,=,0,eax,==,$z", &[1]),
         ("0x7ff8000000000000,0x7ff8000000000000,F!=", &[1]),
         ("0x3ff0000000000000,0x3ff0000000000000,F<=", &[1]),
-        ("0x4000000000000000,0x4008000000000000,0x3ff0000000000000,F*+", &[0x4014000000000000]),
+        (
+            "0x4000000000000000,0x4008000000000000,0x3ff0000000000000,F*+",
+            &[0x4014000000000000],
+        ),
         ("32,0x3f800000,F2D", &[0x3ff0000000000000]),
         ("16,0x3c00,F2D", &[0x3ff0000000000000]),
         ("16,0x4000000000000000,D2F", &[0x4000]),
@@ -409,7 +415,10 @@ fn esil_ops() {
         ("0x80,al,=,1,al,-=,8,$b", &[0]),
         ("0x10,al,=,1,al,-=,4,$b", &[1]),
         ("3,al,=,$p", &[1]),
-        ("0x100000,rbx,=,0x7f,rbx,=[1],1,rbx,+=[1],7,$o,$z,8,$b,rbx,[1]", &[1, 0, 1, 0x80]),
+        (
+            "0x100000,rbx,=,0x7f,rbx,=[1],1,rbx,+=[1],7,$o,$z,8,$b,rbx,[1]",
+            &[1, 0, 1, 0x80],
+        ),
         ("0x100000,rbx,=,0xaabbcc,rbx,=[3],rbx,[3]", &[0xaabbcc]),
         ("0xff,rcx,=,8,rcx,~=,rcx", &[0xffffffffffffffff]),
         ("1,2,TRAP,BITS,7", &[7]),
@@ -422,7 +431,10 @@ fn esil_ops() {
     let x = state.bv("x", 64);
     state.assert_bv(&x._eq(&state.bvv(0x81, 64)));
     state.registers.set("rdx", Value::Symbolic(x, 0));
-    assert_eq!(eval(&mut radius, &mut state, "16,rdx,CLZ,rdx,POPCNT"), [8, 2]);
+    assert_eq!(
+        eval(&mut radius, &mut state, "16,rdx,CLZ,rdx,POPCNT"),
+        [8, 2]
+    );
 }
 
 // branches, calls and returns on mips execute their delay slot first
@@ -454,7 +466,12 @@ fn delay_slots() {
         let state = &mut states[0];
         assert_eq!(state.registers.get_pc().as_u64(), Some(ret));
         let v0 = state.registers.get("v0");
-        assert_eq!(state.solver.evalcon_to_u64(&v0), Some(expected), "a0 = {}", a0);
+        assert_eq!(
+            state.solver.evalcon_to_u64(&v0),
+            Some(expected),
+            "a0 = {}",
+            a0
+        );
         // the stack is restored in the delay slot of jr ra
         assert_eq!(state.registers.get("sp").as_u64(), sp);
     }

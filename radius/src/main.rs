@@ -1,18 +1,18 @@
-use radius2::processor::Word;
-use radius2::r2_api::hex_encode;
-use radius2::radius::{Radius, RadiusOption, RunMode};
 use boolector::BV;
 use clap::{App, Arg};
 use colored::*;
+use radius2::processor::Word;
+use radius2::r2_api::hex_encode;
+use radius2::radius::{Radius, RadiusOption, RunMode};
 use std::path::Path;
 use std::time::Instant;
 use std::{fs, process};
 
 use radius2::state::StateStatus;
-use radius2::value::{Value, vc};
+use radius2::value::{vc, Value};
 
-use std::collections::{HashSet, HashMap};
 use std::ascii::escape_default;
+use std::collections::{HashMap, HashSet};
 use std::str;
 
 use serde::{Deserialize, Serialize};
@@ -37,8 +37,17 @@ fn show(bytes: &[u8], quoted: bool) -> String {
         (Ok(text), true) => format!("{text:?}"),
         (Ok(text), false) => text.to_owned(),
         (Err(_), _) => {
-            let escaped: String = bytes.iter().copied().flat_map(escape_default).map(char::from).collect();
-            if quoted { format!(r#""{escaped}""#) } else { escaped }
+            let escaped: String = bytes
+                .iter()
+                .copied()
+                .flat_map(escape_default)
+                .map(char::from)
+                .collect();
+            if quoted {
+                format!(r#""{escaped}""#)
+            } else {
+                escaped
+            }
         }
     }
 }
@@ -354,7 +363,8 @@ fn main() {
     let do_json = occurs!(matches, "json");
     let mut json_out = JsonOutput::default();
 
-    let plugins = occurs!(matches, "plugins") || occurs!(matches, "ghidra")
+    let plugins = occurs!(matches, "plugins")
+        || occurs!(matches, "ghidra")
         || matches
             .value_of("path")
             .unwrap_or_default()
@@ -763,14 +773,22 @@ fn main() {
             for symbol in symbol_names {
                 let bv = end_state.translate(&symbol_map[symbol]).unwrap();
                 if do_json {
-                    let hex = end_state.solver.hex_solution(&bv).unwrap_or_else(|| "unsat".into());
+                    let hex = end_state
+                        .solver
+                        .hex_solution(&bv)
+                        .unwrap_or_else(|| "unsat".into());
                     json_out.symbols.insert(symbol.to_owned(), hex);
                     continue;
                 }
                 let display = if symbol_types[symbol] == "str" {
-                    end_state.evaluate_bytes_bv(&bv).map(|bytes| show(&bytes, true))
+                    end_state
+                        .evaluate_bytes_bv(&bv)
+                        .map(|bytes| show(&bytes, true))
                 } else {
-                    end_state.solver.hex_solution(&bv).map(|hex| format!("0x{hex}"))
+                    end_state
+                        .solver
+                        .hex_solution(&bv)
+                        .map(|hex| format!("0x{hex}"))
                 };
                 match display {
                     Some(text) => println!("  {} : {}", symbol.green(), text),
@@ -885,8 +903,14 @@ fn cli_output_preserves_text_and_escapes_binary() {
     assert_eq!(show(b"hello\n", true), r#""hello\n""#);
     assert_eq!(show(&[255, 0], false), r"\xff\x00");
     assert_eq!(show(&[255, 0], true), r#""\xff\x00""#);
-    let output = JsonOutput { stdout: show(&[255], false), ..Default::default() };
-    assert_eq!(serde_json::to_value(output).unwrap(), serde_json::json!({
-        "symbols": {}, "stdout": r"\xff", "stderr": ""
-    }));
+    let output = JsonOutput {
+        stdout: show(&[255], false),
+        ..Default::default()
+    };
+    assert_eq!(
+        serde_json::to_value(output).unwrap(),
+        serde_json::json!({
+            "symbols": {}, "stdout": r"\xff", "stderr": ""
+        })
+    );
 }

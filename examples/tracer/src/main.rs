@@ -1,5 +1,5 @@
-use radius2::{Radius, RadiusOption};
 use radius2::state::StateStatus;
+use radius2::{Radius, RadiusOption};
 use std::env;
 
 fn main() {
@@ -10,7 +10,7 @@ fn main() {
     let mut state = radius.debug_state(addr, &args[3..]);
     let mut prev = radius.r2api.cmd("dr").unwrap();
     let mut cont = true;
-    
+
     while state.status == StateStatus::Active && cont {
         for register in &state.registers.indexes {
             let reg = &register.reg_info;
@@ -21,7 +21,7 @@ fn main() {
                 if dbg_value != rad_value {
                     println!("{} {:x} {:x}", name, dbg_value, rad_value);
                     cont = reg.type_str == "flg"; // continue for flags
-                } 
+                }
             }
         }
         if cont {

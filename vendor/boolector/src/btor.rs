@@ -64,7 +64,7 @@ impl Btor {
                     ModelGen::All => 2,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_MODEL_GEN, val) }
-            },
+            }
             BtorOption::Incremental(b) => unsafe {
                 boolector_set_opt(self.as_raw(), BTOR_OPT_INCREMENTAL, if b { 1 } else { 0 })
             },
@@ -74,7 +74,7 @@ impl Btor {
                     IncrementalSMT1::Continue => BTOR_INCREMENTAL_SMT1_CONTINUE,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_INCREMENTAL_SMT1, val) }
-            },
+            }
             BtorOption::InputFileFormat(iff) => {
                 let val = match iff {
                     InputFileFormat::Autodetect => BTOR_INPUT_FORMAT_NONE,
@@ -84,7 +84,7 @@ impl Btor {
                     InputFileFormat::SMTLIBv2 => BTOR_INPUT_FORMAT_SMT2,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_INPUT_FORMAT, val) }
-            },
+            }
             BtorOption::OutputNumberFormat(nf) => {
                 let val = match nf {
                     NumberFormat::Binary => BTOR_OUTPUT_BASE_BIN,
@@ -92,7 +92,7 @@ impl Btor {
                     NumberFormat::Hexadecimal => BTOR_OUTPUT_BASE_HEX,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_OUTPUT_NUMBER_FORMAT, val) }
-            },
+            }
             BtorOption::OutputFileFormat(off) => {
                 let val = match off {
                     OutputFileFormat::BTOR => BTOR_OUTPUT_FORMAT_BTOR,
@@ -101,19 +101,23 @@ impl Btor {
                     OutputFileFormat::AigerBinary => BTOR_OUTPUT_FORMAT_AIGER_BINARY,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_OUTPUT_FORMAT, val) }
-            },
+            }
             BtorOption::SolverTimeout(duration) => {
                 self.timeout_state.set_timeout_duration(duration);
                 let state = self.timeout_state.as_ref().get_ref() as *const TimeoutState;
                 // The pinned state lives until this native context is deleted.
                 unsafe {
                     if duration.is_some() {
-                        boolector_set_term(self.as_raw(), Some(timeout::callback), state as *mut c_void);
+                        boolector_set_term(
+                            self.as_raw(),
+                            Some(timeout::callback),
+                            state as *mut c_void,
+                        );
                     } else {
                         boolector_set_term(self.as_raw(), None, std::ptr::null_mut());
                     }
                 }
-            },
+            }
             BtorOption::SolverEngine(se) => {
                 let val = match se {
                     SolverEngine::Fun => BTOR_ENGINE_FUN,
@@ -123,7 +127,7 @@ impl Btor {
                     SolverEngine::Quant => BTOR_ENGINE_QUANT,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_ENGINE, val) }
-            },
+            }
             BtorOption::SatEngine(se) => {
                 let val = match se {
                     SatEngine::CaDiCaL => BTOR_SAT_ENGINE_CADICAL,
@@ -133,7 +137,7 @@ impl Btor {
                     SatEngine::PicoSAT => BTOR_SAT_ENGINE_PICOSAT,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_SAT_ENGINE, val) }
-            },
+            }
             BtorOption::AutoCleanup(b) => unsafe {
                 boolector_set_opt(self.as_raw(), BTOR_OPT_AUTO_CLEANUP, if b { 1 } else { 0 })
             },
@@ -149,7 +153,7 @@ impl Btor {
                     RewriteLevel::Full => 3,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_REWRITE_LEVEL, val) }
-            },
+            }
             BtorOption::SkeletonPreproc(b) => unsafe {
                 boolector_set_opt(
                     self.as_raw(),
@@ -208,7 +212,7 @@ impl Btor {
                     DualPropQsortOrder::Desc => BTOR_DP_QSORT_DESC,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_FUN_DUAL_PROP_QSORT, val) }
-            },
+            }
             BtorOption::FunJustification(b) => unsafe {
                 boolector_set_opt(self.as_raw(), BTOR_OPT_FUN_JUST, if b { 1 } else { 0 })
             },
@@ -219,7 +223,7 @@ impl Btor {
                     JustificationHeuristic::MinDepth => BTOR_JUST_HEUR_BRANCH_MIN_DEP,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_FUN_JUST_HEURISTIC, val) }
-            },
+            }
             BtorOption::FunLazySynthesize(b) => unsafe {
                 boolector_set_opt(
                     self.as_raw(),
@@ -234,7 +238,7 @@ impl Btor {
                     EagerLemmas::All => BTOR_FUN_EAGER_LEMMAS_ALL,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_FUN_EAGER_LEMMAS, val) }
-            },
+            }
             BtorOption::SLSNumFlips(u) => unsafe {
                 boolector_set_opt(self.as_raw(), BTOR_OPT_SLS_NFLIPS, u)
             },
@@ -247,7 +251,7 @@ impl Btor {
                     SLSMoveStrategy::AlwaysProp => 4,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_SLS_STRATEGY, val) }
-            },
+            }
             BtorOption::SLSJustification(b) => unsafe {
                 boolector_set_opt(self.as_raw(), BTOR_OPT_SLS_JUST, if b { 1 } else { 0 })
             },
@@ -353,7 +357,7 @@ impl Btor {
                     PropPathSelection::Random => BTOR_PROP_PATH_SEL_RANDOM,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_PROP_PATH_SEL, val) }
-            },
+            }
             BtorOption::PropInvValueProbability(u) => unsafe {
                 boolector_set_opt(self.as_raw(), BTOR_OPT_PROP_PROB_USE_INV_VALUE, u)
             },
@@ -400,7 +404,7 @@ impl Btor {
                     AIGPropQuantSynthesis::ELMR => BTOR_QUANT_SYNTH_ELMR,
                 };
                 unsafe { boolector_set_opt(self.as_raw(), BTOR_OPT_QUANT_SYNTH, val) }
-            },
+            }
             BtorOption::AIGPropQuantDualSolver(b) => unsafe {
                 boolector_set_opt(
                     self.as_raw(),
@@ -571,7 +575,9 @@ impl Btor {
             timeout_state: Box::pin(TimeoutState::new()),
         };
         // A cloned context must never refer to the original timer.
-        duplicated.set_opt(BtorOption::SolverTimeout(self.timeout_state.get_timeout_duration()));
+        duplicated.set_opt(BtorOption::SolverTimeout(
+            self.timeout_state.get_timeout_duration(),
+        ));
         duplicated
     }
 

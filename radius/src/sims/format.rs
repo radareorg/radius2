@@ -70,7 +70,8 @@ pub fn get_fmt_args(state: &mut State, args: &[Value]) -> Vec<Value> {
         let mut argp = state.registers.get("x9");
         let length = state.memory.bits as usize / 8;
 
-        for _ in 0..8 { // do 8 idk
+        for _ in 0..8 {
+            // do 8 idk
             let value = state.memory_read_value(&argp, length);
             argp = argp + vc(length as u64);
             newargs.push(value);

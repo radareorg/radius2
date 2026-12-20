@@ -93,7 +93,7 @@ impl<R: Borrow<Btor> + Clone> BV<R> {
                 let cstring = CString::new(symbol).unwrap();
                 let symbol = cstring.as_ptr() as *const c_char;
                 unsafe { boolector_var(btor.borrow().as_raw(), sort.as_raw(), symbol) }
-            },
+            }
         };
         Self { btor, node }
     }
@@ -459,7 +459,7 @@ impl<R: Borrow<Btor> + Clone> BV<R> {
                 let cstring = CString::new(symbol).unwrap();
                 let symbol = cstring.as_ptr() as *const c_char;
                 unsafe { boolector_set_symbol(self.btor.borrow().as_raw(), self.node, symbol) }
-            },
+            }
         }
     }
 
@@ -918,8 +918,18 @@ impl<R: Borrow<Btor> + Clone> BV<R> {
     /// assert_eq!(slice.get_width(), 4);
     /// assert_eq!(slice.as_binary_str().unwrap(), "0010");
     pub fn slice(&self, high: u32, low: u32) -> Self {
-        assert!(low <= high, "slice: low must be <= high; got low = {}, high = {}", low, high);
-        assert!(high < self.get_width(), "slice: high must be < width; got high = {}, width = {}", high, self.get_width());
+        assert!(
+            low <= high,
+            "slice: low must be <= high; got low = {}, high = {}",
+            low,
+            high
+        );
+        assert!(
+            high < self.get_width(),
+            "slice: high must be < width; got high = {}, width = {}",
+            high,
+            self.get_width()
+        );
         Self {
             btor: self.btor.clone(),
             node: unsafe { boolector_slice(self.btor.borrow().as_raw(), self.node, high, low) },
@@ -1007,7 +1017,12 @@ impl<R: Borrow<Btor> + Clone> BV<R> {
     /// assert_eq!(y.get_a_solution().as_u64().unwrap(), 1);
     /// ```
     pub fn cond_bv(&self, truebv: &Self, falsebv: &Self) -> Self {
-        assert_eq!(self.get_width(), 1, "cond_bv: self must have bitwidth 1; got {}", self.get_width());
+        assert_eq!(
+            self.get_width(),
+            1,
+            "cond_bv: self must have bitwidth 1; got {}",
+            self.get_width()
+        );
         Self {
             btor: self.btor.clone(),
             node: unsafe {
@@ -1026,7 +1041,12 @@ impl<R: Borrow<Btor> + Clone> BV<R> {
     ///
     /// `self` must have bitwidth 1.
     pub fn cond_array(&self, true_array: &Array<R>, false_array: &Array<R>) -> Array<R> {
-        assert_eq!(self.get_width(), 1, "cond_array: self must have bitwidth 1; got {}", self.get_width());
+        assert_eq!(
+            self.get_width(),
+            1,
+            "cond_array: self must have bitwidth 1; got {}",
+            self.get_width()
+        );
         Array {
             btor: self.btor.clone(),
             node: unsafe {
@@ -1165,7 +1185,7 @@ impl<R: Borrow<Btor> + Clone> Array<R> {
                 let cstring = CString::new(symbol).unwrap();
                 let symbol = cstring.as_ptr() as *const c_char;
                 unsafe { boolector_array(btor.borrow().as_raw(), array_sort.as_raw(), symbol) }
-            },
+            }
         };
         Self { btor, node }
     }
@@ -1475,7 +1495,10 @@ fn unsigned_width_and_model_conversions() {
     assert_eq!(wide.as_u64(), Some(u64::MAX));
     assert_eq!(BV::ones(btor, 65).as_u64(), None);
     assert_eq!(BVSolution::from_01x_str("1x01").as_u64(), Some(9));
-    assert_eq!(BVSolution::from_01x_str("1".repeat(64)).as_u64(), Some(u64::MAX));
+    assert_eq!(
+        BVSolution::from_01x_str("1".repeat(64)).as_u64(),
+        Some(u64::MAX)
+    );
     for bits in ["".into(), "2".into(), "0".repeat(65)] {
         assert_eq!(BVSolution::from_01x_str(bits).as_u64(), None);
     }

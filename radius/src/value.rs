@@ -445,7 +445,11 @@ impl Value {
         match (self, rhs) {
             (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
                 let (a, b) = rot_args(a, b, sz);
-                let val = if b == 0 { a } else { (a >> b) | (a << (sz as u64 - b)) };
+                let val = if b == 0 {
+                    a
+                } else {
+                    (a >> b) | (a << (sz as u64 - b))
+                };
                 Value::Concrete(val & rot_mask(sz), t1 | t2)
             }
             (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
@@ -467,7 +471,11 @@ impl Value {
         match (self, rhs) {
             (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
                 let (a, b) = rot_args(a, b, sz);
-                let val = if b == 0 { a } else { (a << b) | (a >> (sz as u64 - b)) };
+                let val = if b == 0 {
+                    a
+                } else {
+                    (a << b) | (a >> (sz as u64 - b))
+                };
                 Value::Concrete(val & rot_mask(sz), t1 | t2)
             }
             (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
@@ -658,12 +666,10 @@ impl Value {
                 let szdiff = 64 - *b as i64;
                 Value::Concrete((((*a as i64) << szdiff) >> szdiff) as u64, *t1 | *t2)
             }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                Value::Symbolic(
-                    a.slice(*b as u32 - 1, 0).sext(64 - (*b % 64) as u32),
-                    *t1 | *t2,
-                )
-            }
+            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => Value::Symbolic(
+                a.slice(*b as u32 - 1, 0).sext(64 - (*b % 64) as u32),
+                *t1 | *t2,
+            ),
             (Value::Concrete(a, t), Value::Symbolic(_b, _t)) => {
                 // uh hopefully this doesnt happen
                 Value::Concrete(*a, *t)
@@ -689,16 +695,8 @@ impl Value {
             }
             Value::Symbolic(a, t) => {
                 let width = a.get_width() as u64;
-                let h = if high < width {
-                    high
-                } else {
-                    width - 1
-                };
-                let l = if low < width { 
-                    low
-                } else {
-                    width - 1
-                };
+                let h = if high < width { high } else { width - 1 };
+                let l = if low < width { low } else { width - 1 };
                 Value::Symbolic(a.slice(h as u32, l as u32), *t)
             }
         }

@@ -46,6 +46,6 @@ pub extern "C" fn callback(void_ptr_to_ts: *mut std::os::raw::c_void) -> i32 {
         None => 0, // no timeout set, keep going
         Some(timeout_duration) => {
             i32::from(timeout_state.get_current_operation_start_time().elapsed() > timeout_duration)
-        },
+        }
     }
 }

@@ -14,10 +14,10 @@ const HEAP_SIZE: u64 = 0x040000;
 const ALIGN: u64 = 16;
 
 // i think these are different on darwin
-const PROT_NONE:  u64 = 0x0;
-const PROT_READ:  u64 = 0x1;
+const PROT_NONE: u64 = 0x0;
+const PROT_READ: u64 = 0x1;
 const PROT_WRITE: u64 = 0x2;
-const PROT_EXEC:  u64 = 0x4;
+const PROT_EXEC: u64 = 0x4;
 
 /// The virtual memory of the program state
 ///
@@ -410,7 +410,7 @@ impl Memory {
                 if *res != 0 {
                     break;
                 }
-            } 
+            }
             if value.id(needle).as_u64().unwrap() == 1 {
                 // this is weird but cuts searches on identical values
                 break;
@@ -647,7 +647,6 @@ impl Memory {
                 let datum = new_data.get(count).unwrap();
                 match &datum {
                     Value::Symbolic(val, t) => {
-
                         if sym_val.get_width() == 1 {
                             sym_val = val.slice(7, 0);
                         } else {
@@ -742,7 +741,7 @@ impl Heap {
         let addr = last.addr + last.size;
         self.chunks.push(Chunk {
             addr,
-            size //: size + HEAP_CANARY_SIZE,
+            size, //: size + HEAP_CANARY_SIZE,
         });
         addr
     }

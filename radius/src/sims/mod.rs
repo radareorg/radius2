@@ -38,7 +38,7 @@ pub fn ret(state: &mut State, _args: &[Value]) -> Value {
 // this isn't great
 /*
 add fortify versions
-memcpy, mempcpy, memmove, memset, strcpy, stpcpy, stncpy, 
+memcpy, mempcpy, memmove, memset, strcpy, stpcpy, stncpy,
 strcat, strncat, sprintf, vsprintf, snprintf, vsnprintf, gets.
 */
 

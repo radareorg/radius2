@@ -1,8 +1,8 @@
 pub use crate::processor::{HookMethod, Processor, RunMode};
 use crate::r2_api::{BasicBlock, FunctionInfo, Information, Instruction, R2Api, R2Result};
-use crate::state::State;
 use crate::sims::syscall::indirect;
 use crate::sims::{get_sims, zero, Sim, SimMethod};
+use crate::state::State;
 use crate::value::{vc, Value};
 
 use std::collections::HashMap;
@@ -286,10 +286,16 @@ impl Radius {
         state.memory.add_heap();
         state.memory.add_std_streams();
 
-        let start_main_reloc = self.r2api.get_address("reloc.__libc_start_main").unwrap_or(0);
+        let start_main_reloc = self
+            .r2api
+            .get_address("reloc.__libc_start_main")
+            .unwrap_or(0);
         if start_main_reloc != 0 {
             self.r2api.cmd("af").unwrap(); // analyze entrypoint
-            let callers = self.r2api.get_references(start_main_reloc).unwrap_or_default();
+            let callers = self
+                .r2api
+                .get_references(start_main_reloc)
+                .unwrap_or_default();
             if !callers.is_empty() {
                 self.hook(callers[0].from, __libc_start_main);
             }
@@ -507,9 +513,9 @@ impl Radius {
     /// assign an existing sim to an address (for static binaries)
     pub fn assign_sim(&mut self, addr: u64, name: &str) {
         // TODO: get_sims should return a HashMap idk why it doesnt
-        if let Some(s) = get_sims()
-            .into_iter()
-            .find(|s| s.symbol == name) { self.simulate(addr, s) }
+        if let Some(s) = get_sims().into_iter().find(|s| s.symbol == name) {
+            self.simulate(addr, s)
+        }
     }
 
     /// Add a breakpoint at the provided address.

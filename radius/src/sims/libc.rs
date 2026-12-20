@@ -36,7 +36,8 @@ fn readline(state: &mut State, args: &[Value]) -> Value {
     loop {
         let c = state
             .filesystem
-            .read(fd, 1).first()
+            .read(fd, 1)
+            .first()
             .unwrap_or(&vc(-1i64 as u64))
             .to_owned();
 
@@ -61,7 +62,8 @@ fn readline(state: &mut State, args: &[Value]) -> Value {
 pub fn getchar(state: &mut State, _args: &[Value]) -> Value {
     state
         .filesystem
-        .read(0, 1).first()
+        .read(0, 1)
+        .first()
         .unwrap_or(&vc(-1i64 as u64))
         .to_owned()
 }
@@ -103,7 +105,7 @@ pub fn scanf(state: &mut State, args: &[Value]) -> Value {
     let addr = state.solver.evalcon_to_u64(&args[0]).unwrap_or(0);
     let fmt = state.memory_read_cstring(addr);
     let length = if fmt.starts_with("%") && fmt.ends_with("s") && fmt.len() > 2 {
-        vc(fmt[1..fmt.len()-1].parse::<u64>().unwrap_or(MAX_LEN))
+        vc(fmt[1..fmt.len() - 1].parse::<u64>().unwrap_or(MAX_LEN))
     } else {
         vc(MAX_LEN)
     };

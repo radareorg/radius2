@@ -1,7 +1,7 @@
 use crate::operations::{
     do_operation, pop_concrete, pop_stack_value, pop_value, push_value, Operations, OPS,
 };
-use crate::r2_api::{hex_decode, CallingConvention, Instruction, Syscall, is_sbpf_arch};
+use crate::r2_api::{hex_decode, is_sbpf_arch, CallingConvention, Instruction, Syscall};
 use crate::value::{vc, Value};
 
 use crate::state::{
@@ -11,9 +11,9 @@ use crate::state::{
 use crate::sims::syscall::syscall;
 use crate::sims::{Sim, SimMethod};
 
+use colored::*;
 use std::collections::BinaryHeap;
 use std::mem;
-use colored::*;
 
 use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
@@ -85,7 +85,10 @@ pub struct InstructionEntry {
 
 impl Processor {
     /// Compatibility constructor. New code can use named fields with Processor::default().
-    #[expect(clippy::too_many_arguments, reason = "preserve the public positional constructor")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "preserve the public positional constructor"
+    )]
     pub fn new(
         selfmodify: bool,
         optimized: bool,
@@ -198,7 +201,8 @@ impl Processor {
         if let Some(sim) = self.sims.get(&instr.offset) {
             println!(
                 "\n0x{:08x}      ( simulated {} )\n",
-                instr.offset, sim.symbol.blue()
+                instr.offset,
+                sim.symbol.blue()
             );
         } else if !self.color {
             println!(
@@ -661,8 +665,9 @@ impl Processor {
             if let Value::Concrete(v, _) = state.registers.get_pc() {
                 if v == 0 || !state.memory.check_permission(v, 1, 'x') {
                     // if it looks invalid
-                    let avoid = !self.breakpoints.is_empty() || (!self.automerge && !self.esil_hooks.is_empty());
-                    if  avoid {
+                    let avoid = !self.breakpoints.is_empty()
+                        || (!self.automerge && !self.esil_hooks.is_empty());
+                    if avoid {
                         state.status = StateStatus::Inactive;
                     } else {
                         // break if there are no other breakpoints/hooks
@@ -860,7 +865,8 @@ impl Processor {
                     .collect();
             } else if state.esil.pcs.is_empty() {
                 let bps = self.breakpoints.clone();
-                state.esil.pcs = bps.into_iter()
+                state.esil.pcs = bps
+                    .into_iter()
                     .filter(|bp| state.check(&new_pc.eq(&vc(*bp))))
                     .collect();
 
