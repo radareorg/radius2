@@ -1,12 +1,27 @@
 use crate::value::Value;
 use boolector::option::{BtorOption, ModelGen, NumberFormat};
-use boolector::{BVSolution, Btor, SolverResult, BV};
+pub use boolector::SolverResult;
+use boolector::{BVSolution, Btor, BV};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
 const EVAL_MAX: usize = 256;
 
 pub type BitVec = BV<Arc<Btor>>;
+
+struct Query<'a> {
+    btor: &'a Btor,
+    restore: Option<ModelGen>,
+}
+
+impl Drop for Query<'_> {
+    fn drop(&mut self) {
+        self.btor.pop(1);
+        if let Some(mode) = self.restore.take() {
+            self.btor.set_opt(BtorOption::ModelGen(mode));
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Solver {
@@ -156,18 +171,27 @@ impl Solver {
         }
     }
 
+    fn query(&self, models: bool) -> Query<'_> {
+        let restore = models.then(|| self.btor.model_gen());
+        if models {
+            self.enable_model(true);
+        }
+        self.btor.push(1);
+        let scope = Query {
+            btor: &self.btor,
+            restore,
+        };
+        self.apply_assertions();
+        scope
+    }
+
     /// Query one model of the current assertions, including wide and partial values.
     pub fn model(&self, bv: &BitVec) -> Result<BVSolution, SolverResult> {
-        self.enable_model(true);
-        self.btor.push(1);
-        self.apply_assertions();
-        let result = match self.btor.sat() {
+        let _scope = self.query(true);
+        match self.btor.sat() {
             SolverResult::Sat => Ok(bv.get_a_solution()),
             other => Err(other),
-        };
-        self.btor.pop(1);
-        self.enable_model(false);
-        result
+        }
     }
 
     pub fn evaluate(&self, bv: &BitVec) -> Option<Value> {
@@ -213,16 +237,17 @@ impl Solver {
 
     #[inline]
     pub fn pop(&mut self) {
+        let index = self.indexes.pop().expect("unmatched Solver::pop");
         self.btor.pop(1);
-        let index = self.indexes.pop().unwrap();
         self.assertions.truncate(index);
     }
 
     #[inline]
     pub fn reset(&mut self) {
-        // uhhh this might work?
+        while !self.indexes.is_empty() {
+            self.pop();
+        }
         self.assertions.clear();
-        self.indexes.clear();
     }
 
     // evaluate and constrain the symbol to the value
@@ -261,41 +286,37 @@ impl Solver {
             .push(self.to_bv(&!value.eq(&Value::Concrete(0, 0)), 1));
     }
 
-    #[inline]
-    pub fn is_sat(&self) -> bool {
-        if self.assertions.is_empty() {
-            true
-        } else {
-            self.btor.push(1);
-            self.apply_assertions();
-            let sat = self.btor.sat() == SolverResult::Sat;
-            self.btor.pop(1);
-            sat
-        }
+    /// Check all current constraints, including assertions on the native context.
+    pub fn check(&self) -> SolverResult {
+        let _scope = self.query(false);
+        self.btor.sat()
     }
 
-    /// check the satisfiability of the assertion
-    #[inline]
-    pub fn check_sat(&mut self, assertion: &Value) -> bool {
+    /// Test an additional condition without changing the saved path constraints.
+    pub fn check_with(&self, assertion: &Value) -> SolverResult {
         match assertion {
-            Value::Concrete(v, _t) => *v != 0,
-            Value::Symbolic(_v, _t) => {
-                self.btor.push(1);
-                self.assert(assertion);
-                self.apply_assertions();
-                let sat = self.btor.sat() == SolverResult::Sat;
-                self.assertions.pop();
-                self.btor.pop(1);
-                sat
+            Value::Concrete(0, _) => SolverResult::Unsat,
+            Value::Concrete(..) => self.check(),
+            Value::Symbolic(bits, _) => {
+                let _scope = self.query(false);
+                bits._eq(&self.bvv(0, bits.get_width())).not().assert();
+                self.btor.sat()
             }
         }
     }
 
+    /// Compatibility predicate. Use check() to distinguish unknown from unsat.
+    pub fn is_sat(&self) -> bool {
+        self.check() == SolverResult::Sat
+    }
+
+    pub fn check_sat(&mut self, assertion: &Value) -> bool {
+        self.check_with(assertion) == SolverResult::Sat
+    }
+
     pub fn evaluate_many(&mut self, bv: &BitVec) -> Vec<u64> {
-        self.enable_model(true);
+        let scope = self.query(true);
         let mut solutions: Vec<u64> = Vec::with_capacity(self.eval_max);
-        self.btor.push(1);
-        self.apply_assertions();
         for _i in 0..self.eval_max {
             if self.btor.sat() == SolverResult::Sat {
                 let solopt = bv.get_a_solution().as_u64();
@@ -311,14 +332,13 @@ impl Solver {
                 break;
             }
         }
-        self.btor.pop(1);
+        drop(scope);
 
         if solutions.len() == self.eval_max {
             // if there are more possibilities than EVAL_MAX
             // constrain it to be in the eval subset
             self.assert_in(bv, &solutions);
         }
-        self.enable_model(false);
         solutions
     }
 
@@ -371,8 +391,7 @@ impl Solver {
 
     // surprisingly fast binary search to max
     pub fn max(&self, bv: &BitVec) -> u64 {
-        self.btor.push(1);
-        self.apply_assertions();
+        let _scope = self.query(false);
 
         let len = bv.get_width();
         let mut low = 0;
@@ -389,14 +408,11 @@ impl Solver {
             high = high + (high - low) / 2;
             low = tmp;
         }
-        self.btor.pop(1);
-
         low
     }
 
     pub fn min(&self, bv: &BitVec) -> u64 {
-        self.btor.push(1);
-        self.apply_assertions();
+        let _scope = self.query(false);
 
         let len = bv.get_width();
         let mut low = 0;
@@ -413,7 +429,6 @@ impl Solver {
             high = high + (high - low) / 2;
             low = tmp;
         }
-        self.btor.pop(1);
         low
     }
 
@@ -449,4 +464,34 @@ fn model_queries_preserve_scope_width_and_taint() {
     assert!(matches!(solver.model(&x), Err(SolverResult::Unsat)));
     solver.pop();
     assert_eq!(solver.solution_bytes(&x), Some(vec![42]));
+}
+
+#[test]
+fn scoped_queries_restore_native_and_saved_constraints() {
+    let mut solver = Solver::default();
+    let x = solver.bv("scoped", 8);
+    solver
+        .btor
+        .set_opt(BtorOption::ModelGen(ModelGen::Asserted));
+    solver.push();
+    x._eq(&solver.bvv(7, 8)).assert();
+    solver.push();
+    solver.assert_bv(&x._eq(&solver.bvv(3, 8)));
+    assert_eq!(
+        solver.check_with(&Value::Concrete(1, 0)),
+        SolverResult::Unsat
+    );
+    assert!(matches!(solver.model(&x), Err(SolverResult::Unsat)));
+    assert!(matches!(solver.btor.model_gen(), ModelGen::Asserted));
+    solver.reset();
+    assert!(solver.indexes.is_empty());
+    assert_eq!(
+        solver.check_with(&Value::Symbolic(x._eq(&solver.bvv(3, 8)), 0)),
+        SolverResult::Sat
+    );
+    assert!(solver.assertions.is_empty());
+    assert_eq!(
+        solver.check_with(&Value::Symbolic(x._eq(&solver.bvv(7, 8)), 0)),
+        SolverResult::Sat
+    );
 }

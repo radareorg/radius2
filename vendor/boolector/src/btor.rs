@@ -53,6 +53,16 @@ impl Btor {
         self.btor
     }
 
+    /// Return the current model generation mode for scoped queries.
+    pub fn model_gen(&self) -> ModelGen {
+        match unsafe { boolector_get_opt(self.as_raw(), BTOR_OPT_MODEL_GEN) } {
+            0 => ModelGen::Disabled,
+            1 => ModelGen::Asserted,
+            2 => ModelGen::All,
+            _ => unreachable!("invalid Boolector model generation mode"),
+        }
+    }
+
     /// Set an option to a particular value.
     #[allow(clippy::cognitive_complexity)]
     pub fn set_opt(&self, opt: BtorOption) {
