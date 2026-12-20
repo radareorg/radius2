@@ -703,3 +703,32 @@ fn unsigned_operations_keep_operand_order_width_and_taint() {
     assert_eq!(tagged.clone() ^ tagged.clone(), vc(0));
     assert_eq!(tagged.xor(&tagged), Value::Concrete(0, 1));
 }
+
+#[test]
+fn signed_comparisons_extend_either_operand() {
+    use crate::{solver::Solver, Value};
+    let solver = Solver::default();
+    let narrow = Value::Symbolic(solver.bvv(255, 8), 1);
+    let wide = Value::Symbolic(solver.bvv(65535, 16), 2);
+    let positive = Value::Symbolic(solver.bvv(1, 16), 2);
+    for (a, b) in [(&narrow, &wide), (&wide, &narrow)] {
+        assert_eq!(solver.eval(&a.slte(b)), Some(Value::Concrete(1, 3)));
+        assert_eq!(solver.eval(&a.sgt(b)), Some(Value::Concrete(0, 3)));
+    }
+    assert_eq!(
+        solver.eval(&narrow.slt(&positive)),
+        Some(Value::Concrete(1, 3))
+    );
+    assert_eq!(
+        solver.eval(&positive.sgt(&narrow)),
+        Some(Value::Concrete(1, 3))
+    );
+    assert_eq!(
+        solver.eval(&narrow.ugt(&positive)),
+        Some(Value::Concrete(1, 3))
+    );
+    assert_eq!(
+        solver.eval(&positive.ugte(&narrow)),
+        Some(Value::Concrete(0, 3))
+    );
+}

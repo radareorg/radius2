@@ -422,46 +422,42 @@ impl Value {
 
     #[inline]
     pub fn slt(&self, rhs: &Value) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                Value::Concrete(((*a as i64) < (*b as i64)) as u64, *t1 | *t2)
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(a, *b, a.get_width());
-                Value::Symbolic(a.slt(&bv), *t1 | *t2)
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(b, *a, b.get_width());
-                Value::Symbolic(bv.slt(b), *t1 | *t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                let width_diff = a.get_width() as i32 - b.get_width() as i32;
-                match width_diff.cmp(&0) {
-                    Ordering::Equal => Value::Symbolic(a.slt(b), *t1 | *t2),
-                    Ordering::Greater => {
-                        Value::Symbolic(a.slt(&b.sext(width_diff as u32)), *t1 | *t2)
-                    }
-                    Ordering::Less => {
-                        Value::Symbolic(a.uext((-width_diff) as u32).slt(b), *t1 | *t2)
-                    }
-                }
-            }
-        }
+        self.binary(
+            rhs,
+            BitVec::sext,
+            |a, b| u64::from((a as i64) < (b as i64)),
+            BitVec::slt,
+        )
     }
 
     #[inline]
     pub fn slte(&self, rhs: &Value) -> Value {
-        self.slt(rhs) | self.eq(rhs)
+        self.binary(
+            rhs,
+            BitVec::sext,
+            |a, b| u64::from((a as i64) <= (b as i64)),
+            BitVec::slte,
+        )
     }
 
     #[inline]
     pub fn sgt(&self, rhs: &Value) -> Value {
-        !self.slt(rhs) & !self.eq(rhs)
+        self.binary(
+            rhs,
+            BitVec::sext,
+            |a, b| u64::from((a as i64) > (b as i64)),
+            BitVec::sgt,
+        )
     }
 
     #[inline]
     pub fn sgte(self, rhs: &Value) -> Value {
-        !self.slt(rhs)
+        self.binary(
+            rhs,
+            BitVec::sext,
+            |a, b| u64::from((a as i64) >= (b as i64)),
+            BitVec::sgte,
+        )
     }
 
     #[inline]
@@ -471,17 +467,17 @@ impl Value {
 
     #[inline]
     pub fn ulte(&self, rhs: &Value) -> Value {
-        self.ult(rhs) | self.eq(rhs)
+        self.binary(rhs, BitVec::uext, |a, b| u64::from(a <= b), BitVec::ulte)
     }
 
     #[inline]
     pub fn ugt(&self, rhs: &Value) -> Value {
-        !self.ult(rhs) & !self.eq(rhs)
+        self.binary(rhs, BitVec::uext, |a, b| u64::from(a > b), BitVec::ugt)
     }
 
     #[inline]
     pub fn ugte(&self, rhs: &Value) -> Value {
-        !self.ult(rhs)
+        self.binary(rhs, BitVec::uext, |a, b| u64::from(a >= b), BitVec::ugte)
     }
 
     #[inline]
