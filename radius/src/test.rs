@@ -633,3 +633,24 @@ fn unresolved_syscall_argument_stops_before_io() {
     assert_eq!(state.status, StateStatus::Incomplete(Incomplete::Unknown));
     assert!(state.solver.assertions.is_empty());
 }
+
+#[test]
+fn arithmetic_wraps_at_operand_width_and_combines_taint() {
+    use crate::{solver::Solver, Value};
+    let solver = Solver::default();
+    for width in [1, 8, 16, 32, 64] {
+        let max = u64::MAX >> (64 - width);
+        let one = Value::Concrete(1, 2);
+        let full = Value::Symbolic(solver.bvv(max, width), 1);
+        let zero = Value::Symbolic(solver.bvv(0, width), 1);
+        assert_eq!(
+            solver.eval(&(full + one.clone())),
+            Some(Value::Concrete(0, 3))
+        );
+        assert_eq!(solver.eval(&(zero - one)), Some(Value::Concrete(max, 3)));
+    }
+    let full = Value::Concrete(u64::MAX, 1);
+    let one = Value::Concrete(1, 2);
+    assert_eq!(full + one.clone(), Value::Concrete(0, 3));
+    assert_eq!(Value::Concrete(0, 1) - one, Value::Concrete(u64::MAX, 3));
+}
