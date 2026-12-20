@@ -9,6 +9,21 @@ const EVAL_MAX: usize = 256;
 
 pub type BitVec = BV<Arc<Btor>>;
 
+/// Why a query could not deliver a complete result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Incomplete {
+    Unknown,
+    Limit,
+    Width(u32),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Enumeration {
+    pub values: Vec<u64>,
+    /// None means no further values exist. An empty complete set is unsatisfiable.
+    pub incomplete: Option<Incomplete>,
+}
+
 struct Query<'a> {
     btor: &'a Btor,
     restore: Option<ModelGen>,
@@ -266,13 +281,17 @@ impl Solver {
         Some(value)
     }
 
+    /// Explicitly restrict the current path to the supplied unsigned values.
+    /// Empty sets and sets containing only out-of-range values are unsatisfiable.
     pub fn assert_in(&mut self, bv: &BitVec, values: &[u64]) {
-        let mut cond = self.bvv(1, 1);
-        for val in values {
-            let nbv = self.bvv(*val, 64);
-            cond = cond.or(&bv._eq(&nbv));
+        let width = bv.get_width();
+        let mut allowed = self.bvv(0, 1);
+        for &value in values {
+            if width >= 64 || value < (1u64 << width) {
+                allowed = allowed.or(&bv._eq(&self.bvv(value, width)));
+            }
         }
-        self.assert_bv(&cond);
+        self.assert_bv(&allowed);
     }
 
     #[inline]
@@ -314,32 +333,40 @@ impl Solver {
         self.check_with(assertion) == SolverResult::Sat
     }
 
-    pub fn evaluate_many(&mut self, bv: &BitVec) -> Vec<u64> {
-        let scope = self.query(true);
-        let mut solutions: Vec<u64> = Vec::with_capacity(self.eval_max);
-        for _i in 0..self.eval_max {
-            if self.btor.sat() == SolverResult::Sat {
-                let solopt = bv.get_a_solution().as_u64();
-                if let Some(sol) = solopt {
-                    solutions.push(sol);
-                    let sol_bv = BV::from_u64(self.btor.clone(), sol, bv.get_width());
-
-                    bv._eq(&sol_bv).not().assert();
-                } else {
-                    break;
+    /// Enumerate without committing any constraints. One final check distinguishes
+    /// an exact fit from a truncated set, including when the limit is zero.
+    pub fn enumerate(&self, bv: &BitVec) -> Enumeration {
+        let mut values = Vec::new();
+        let width = bv.get_width();
+        if width > 64 {
+            return Enumeration {
+                values,
+                incomplete: Some(Incomplete::Width(width)),
+            };
+        }
+        let _scope = self.query(true);
+        let incomplete = loop {
+            match self.btor.sat() {
+                SolverResult::Unsat => break None,
+                SolverResult::Unknown => break Some(Incomplete::Unknown),
+                SolverResult::Sat if values.len() == self.eval_max => {
+                    break Some(Incomplete::Limit)
                 }
-            } else {
-                break;
+                SolverResult::Sat => {
+                    let Some(value) = bv.get_a_solution().as_u64() else {
+                        break Some(Incomplete::Unknown);
+                    };
+                    values.push(value);
+                    bv._eq(&self.bvv(value, width)).not().assert();
+                }
             }
-        }
-        drop(scope);
+        };
+        Enumeration { values, incomplete }
+    }
 
-        if solutions.len() == self.eval_max {
-            // if there are more possibilities than EVAL_MAX
-            // constrain it to be in the eval subset
-            self.assert_in(bv, &solutions);
-        }
-        solutions
+    /// Compatibility API returning only the available prefix. Use enumerate for completeness.
+    pub fn evaluate_many(&mut self, bv: &BitVec) -> Vec<u64> {
+        self.enumerate(bv).values
     }
 
     pub fn solution(&self, bv: &BitVec) -> Option<String> {
@@ -493,5 +520,42 @@ fn scoped_queries_restore_native_and_saved_constraints() {
     assert_eq!(
         solver.check_with(&Value::Symbolic(x._eq(&solver.bvv(7, 8)), 0)),
         SolverResult::Sat
+    );
+}
+
+#[test]
+fn enumeration_is_bounded_and_only_assert_in_commits() {
+    let mut solver = Solver::new(0);
+    let x = solver.bv("small", 2);
+    for limit in [0, 2, 4, 5] {
+        solver.eval_max = limit;
+        let result = solver.enumerate(&x);
+        assert_eq!(result.incomplete, (limit < 4).then_some(Incomplete::Limit));
+        let mut values = result.values;
+        values.sort_unstable();
+        values.dedup();
+        assert_eq!(values.len(), limit.min(4));
+        assert!(solver.assertions.is_empty());
+    }
+    solver.eval_max = 2;
+    let subset = solver.evaluate_many(&x);
+    solver.eval_max = 4;
+    assert_eq!(solver.enumerate(&x).values.len(), 4);
+    solver.push();
+    solver.assert_in(&x, &subset);
+    let restricted = solver.enumerate(&x);
+    assert_eq!(restricted.values.len(), 2);
+    assert!(restricted.values.iter().all(|v| subset.contains(v)));
+    solver.pop();
+    solver.assert_in(&x, &[1, 4]);
+    assert_eq!(solver.enumerate(&x).values, [1]);
+    solver.assert_in(&x, &[]);
+    solver.eval_max = 0;
+    assert_eq!(
+        solver.enumerate(&x),
+        Enumeration {
+            values: vec![],
+            incomplete: None
+        }
     );
 }
