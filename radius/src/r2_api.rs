@@ -1,8 +1,6 @@
 use r2pipe::{R2Pipe, R2PipeSpawnOptions};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::sync::{Arc, Mutex};
-use std::u64;
-use std::u8;
 //use ahash::AHashMap;
 //type HashMap<P, Q> = AHashMap<P, Q>;
 

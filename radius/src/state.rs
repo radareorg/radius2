@@ -8,7 +8,6 @@ use crate::value::{byte_values, vc, Value};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::u8;
 
 // event hooks could be a performance issue at some point
 // prolly not now cuz there are 10000 slower things
