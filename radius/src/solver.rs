@@ -327,35 +327,33 @@ impl Solver {
     }
 
     pub fn solution(&self, bv: &BitVec) -> Option<String> {
-        self.enable_model(true);
-
-        self.btor.push(1);
-        self.apply_assertions();
-        let sol = if self.btor.sat() == SolverResult::Sat {
-            let solution = bv.get_a_solution().disambiguate();
-            let sol_str = solution.as_01x_str();
-            Some(sol_str.to_string())
-        } else {
-            None
-        };
-        self.btor.pop(1);
-        self.enable_model(false);
-        sol
+        Some(self.model(bv).ok()?.as_01x_str().replace('x', "0"))
     }
 
-    // workaround for dumb temp file issue on termux
+    /// Return complete bytes in display order, ignoring any trailing partial byte.
+    pub fn solution_bytes(&self, bv: &BitVec) -> Option<Vec<u8>> {
+        let model = self.model(bv).ok()?;
+        let (bytes, _) = model.as_01x_str().as_bytes().as_chunks::<8>();
+        bytes
+            .iter()
+            .map(|bits| {
+                bits.iter().try_fold(0u8, |byte, bit| match bit {
+                    b'0' | b'x' => Some(byte << 1),
+                    b'1' => Some((byte << 1) | 1),
+                    _ => None,
+                })
+            })
+            .collect()
+    }
+
     pub fn hex_solution(&self, bv: &BitVec) -> Option<String> {
-        if let Some(bin) = self.solution(bv) {
-            let mut hex = "".to_owned();
-            for i in 0..bin.len() / 8 {
-                //
-                let byte = u64::from_str_radix(&bin[8 * i..8 * (i + 1)], 2);
-                hex += &format!("{:02x}", byte.unwrap_or_default());
-            }
-            Some(hex)
-        } else {
-            None
+        use std::fmt::Write;
+        let bytes = self.solution_bytes(bv)?;
+        let mut hex = String::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            write!(hex, "{byte:02x}").ok()?;
         }
+        Some(hex)
     }
 
     pub fn and_all(&self, bvs: &[BitVec]) -> BitVec {
@@ -436,4 +434,23 @@ impl Solver {
             Value::Symbolic(val, _t) => self.min(val),
         }
     }
+}
+
+#[test]
+fn model_queries_preserve_scope_width_and_taint() {
+    let mut solver = Solver::default();
+    let x = solver.bv("x", 8);
+    solver.assert_bv(&x._eq(&solver.bvv(42, 8)));
+    assert!(matches!(
+        solver.eval(&Value::Symbolic(x.clone(), 7)),
+        Some(Value::Concrete(42, 7))
+    ));
+    let wide = x.concat(&solver.bvv(u64::MAX, 64));
+    assert!(solver.evaluate(&wide).is_none());
+    assert_eq!(solver.hex_solution(&wide).unwrap(), "2affffffffffffffff");
+    solver.push();
+    solver.assert_bv(&x._eq(&solver.bvv(0, 8)));
+    assert!(matches!(solver.model(&x), Err(SolverResult::Unsat)));
+    solver.pop();
+    assert_eq!(solver.solution_bytes(&x), Some(vec![42]));
 }

@@ -1164,26 +1164,11 @@ impl State {
 
     /// Evaluate bytes from bitvector `bv`
     pub fn evaluate_bytes_bv(&mut self, bv: &BitVec) -> Option<Vec<u8>> {
-        let new_bv = bv; //self.translate(bv).unwrap();
-        let mut data: Vec<u8> = vec![];
-        if self.solver.is_sat() {
-            //let one_sol = new_bv.get_a_solution().disambiguate();
-            let solution_opt = self.solver.solution(new_bv);
-            if let Some(solution) = solution_opt {
-                for i in 0..(new_bv.get_width() / 8) as usize {
-                    let sol = u8::from_str_radix(&solution[i * 8..(i + 1) * 8], 2);
-                    data.push(sol.unwrap());
-                }
-                if self.memory.endian == Endian::Little {
-                    data.reverse();
-                }
-                Some(data)
-            } else {
-                None
-            }
-        } else {
-            None
+        let mut data = self.solver.solution_bytes(bv)?;
+        if self.memory.endian == Endian::Little {
+            data.reverse();
         }
+        Some(data)
     }
 
     /// Evaluate bytes from bitvector `bv`
