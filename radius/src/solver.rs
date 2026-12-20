@@ -1,6 +1,6 @@
 use crate::value::Value;
 use boolector::option::{BtorOption, ModelGen, NumberFormat};
-use boolector::{Btor, SolverResult, BV};
+use boolector::{BVSolution, Btor, SolverResult, BV};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -159,44 +159,28 @@ impl Solver {
         }
     }
 
-    pub fn evaluate(&self, bv: &BitVec) -> Option<Value> {
+    /// Query one model of the current assertions, including wide and partial values.
+    pub fn model(&self, bv: &BitVec) -> Result<BVSolution, SolverResult> {
         self.enable_model(true);
-
         self.btor.push(1);
         self.apply_assertions();
-        //let new_bv = self.translate(bv).unwrap();
-        let sol = if self.btor.sat() == SolverResult::Sat {
-            Some(Value::Concrete(bv.get_a_solution().as_u64().unwrap(), 0))
-        } else {
-            None
+        let result = match self.btor.sat() {
+            SolverResult::Sat => Ok(bv.get_a_solution()),
+            other => Err(other),
         };
         self.btor.pop(1);
-
         self.enable_model(false);
+        result
+    }
 
-        sol
+    pub fn evaluate(&self, bv: &BitVec) -> Option<Value> {
+        Some(Value::Concrete(self.model(bv).ok()?.as_u64()?, 0))
     }
 
     pub fn eval(&self, value: &Value) -> Option<Value> {
         match value {
-            Value::Concrete(val, t) => Some(Value::Concrete(*val, *t)),
-            Value::Symbolic(bv, t) => {
-                self.enable_model(true);
-
-                self.btor.push(1);
-                self.apply_assertions();
-                //let new_bv = self.translate(bv).unwrap();
-                let sol = if self.btor.sat() == SolverResult::Sat {
-                    Some(Value::Concrete(bv.get_a_solution().as_u64().unwrap(), *t))
-                } else {
-                    None
-                };
-                self.btor.pop(1);
-
-                self.enable_model(false);
-
-                sol
-            }
+            Value::Concrete(..) => Some(value.clone()),
+            Value::Symbolic(bv, t) => Some(self.evaluate(bv)?.with_taint(*t)),
         }
     }
 
@@ -211,23 +195,8 @@ impl Solver {
     pub fn eval_to_bv(&mut self, value: &Value) -> Option<BitVec> {
         match value {
             Value::Concrete(val, _t) => Some(self.bvv(*val, 64)),
-            Value::Symbolic(bv, _t) => {
-                self.enable_model(true);
-
-                self.btor.push(1);
-                self.apply_assertions();
-                //let new_bv = self.translate(bv).unwrap();
-                let sol_bv = if self.btor.sat() == SolverResult::Sat {
-                    let sol = bv.get_a_solution().disambiguate();
-                    let bv_str = sol.as_01x_str();
-                    Some(BV::from_binary_str(self.btor.clone(), bv_str))
-                } else {
-                    None
-                };
-                self.btor.pop(1);
-                self.enable_model(false);
-
-                sol_bv
+            Value::Symbolic(bv, _) => {
+                Some(BV::from_binary_str(self.btor.clone(), &self.solution(bv)?))
             }
         }
     }
@@ -270,21 +239,9 @@ impl Solver {
             lbv.slice(63, 0)
         };
 
-        self.enable_model(true);
-        self.btor.push(1);
-        self.apply_assertions();
-        //let new_bv = self.translate(bv).unwrap();
-        let sol = if self.btor.sat() == SolverResult::Sat {
-            let conval = bv.get_a_solution().as_u64().unwrap();
-            let assertion = bv._eq(&self.bvv(conval, bv.get_width()));
-            self.assert_bv(&assertion);
-            Some(conval)
-        } else {
-            None
-        };
-        self.btor.pop(1);
-        self.enable_model(false);
-        sol
+        let value = self.model(&bv).ok()?.as_u64()?;
+        self.assert_bv(&bv._eq(&self.bvv(value, bv.get_width())));
+        Some(value)
     }
 
     pub fn assert_in(&mut self, bv: &BitVec, values: &[u64]) {
