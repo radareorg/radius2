@@ -1,0 +1,5 @@
+#define LGL_VERSION "bcp"
+#define LGL_ID "7d5db72420b95ab356c98ca7f7a4681ed2c59c70"
+#define LGL_OS "native"
+#define LGL_RELEASED "vendored"
+#define LGL_COMPILED "by Cargo"
