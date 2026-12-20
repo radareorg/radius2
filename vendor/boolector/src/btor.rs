@@ -104,24 +104,14 @@ impl Btor {
             },
             BtorOption::SolverTimeout(duration) => {
                 self.timeout_state.set_timeout_duration(duration);
-                match duration {
-                    None => {
-                        // remove any existing timeout
-                        unsafe { boolector_set_term(self.as_raw(), None, std::ptr::null_mut()) }
-                    },
-                    Some(_) => {
-                        let ptr_to_ts: Pin<&TimeoutState> = (&self.timeout_state).as_ref();
-                        let raw_ptr_to_ts: *const TimeoutState =
-                            Pin::into_inner(ptr_to_ts) as *const TimeoutState;
-                        let void_ptr_to_ts: *mut c_void = raw_ptr_to_ts as *mut c_void;
-                        unsafe {
-                            boolector_set_term(
-                                self.as_raw(),
-                                Some(timeout::callback),
-                                void_ptr_to_ts,
-                            )
-                        }
-                    },
+                let state = self.timeout_state.as_ref().get_ref() as *const TimeoutState;
+                // The pinned state lives until this native context is deleted.
+                unsafe {
+                    if duration.is_some() {
+                        boolector_set_term(self.as_raw(), Some(timeout::callback), state as *mut c_void);
+                    } else {
+                        boolector_set_term(self.as_raw(), None, std::ptr::null_mut());
+                    }
                 }
             },
             BtorOption::SolverEngine(se) => {
@@ -578,15 +568,10 @@ impl Btor {
     pub fn duplicate(&self) -> Self {
         let duplicated = Self {
             btor: unsafe { boolector_clone(self.as_raw()) },
-            timeout_state: Pin::new(Box::new(TimeoutState::with_timeout_duration(
-                self.timeout_state.get_timeout_duration(),
-            ))),
+            timeout_state: Box::pin(TimeoutState::new()),
         };
-        // we need to inform the callback about the new location of the `TimeoutState`
-        let ptr_to_ts: Pin<&TimeoutState> = (&self.timeout_state).as_ref();
-        let raw_ptr_to_ts: *const TimeoutState = Pin::into_inner(ptr_to_ts) as *const TimeoutState;
-        let void_ptr_to_ts: *mut c_void = raw_ptr_to_ts as *mut c_void;
-        unsafe { boolector_set_term(self.as_raw(), Some(timeout::callback), void_ptr_to_ts) }
+        // A cloned context must never refer to the original timer.
+        duplicated.set_opt(BtorOption::SolverTimeout(self.timeout_state.get_timeout_duration()));
         duplicated
     }
 
@@ -794,4 +779,18 @@ pub enum SolverResult {
     Sat,
     Unsat,
     Unknown,
+}
+
+#[test]
+fn cloned_timeout_is_independent() {
+    use std::time::Duration;
+    let parent = Btor::new();
+    parent.set_opt(BtorOption::SolverTimeout(Some(Duration::ZERO)));
+    let child = parent.duplicate();
+    parent.set_opt(BtorOption::SolverTimeout(None));
+    assert_eq!(unsafe { boolector_terminate(parent.as_raw()) }, 0);
+    assert_eq!(unsafe { boolector_terminate(child.as_raw()) }, 1);
+    drop(parent);
+    child.set_opt(BtorOption::SolverTimeout(None));
+    assert_eq!(child.sat(), SolverResult::Sat);
 }
