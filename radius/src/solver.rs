@@ -258,8 +258,17 @@ impl Solver {
         }
     }
 
+    fn scalar_model(&self, bv: &BitVec) -> Option<u64> {
+        if bv.get_width() > 64 {
+            return self.record(Err(QueryError::Incomplete(Incomplete::Width(
+                bv.get_width(),
+            ))));
+        }
+        self.execution_model(bv)?.as_u64()
+    }
+
     pub fn evaluate(&self, bv: &BitVec) -> Option<Value> {
-        Some(Value::Concrete(self.execution_model(bv)?.as_u64()?, 0))
+        Some(Value::Concrete(self.scalar_model(bv)?, 0))
     }
 
     pub fn eval(&self, value: &Value) -> Option<Value> {
@@ -326,12 +335,7 @@ impl Solver {
 
     /// Constrain a scalar. Callers must explicitly slice wider terms.
     pub fn evalcon(&mut self, bv: &BitVec) -> Option<u64> {
-        if bv.get_width() > 64 {
-            return self.record(Err(QueryError::Incomplete(Incomplete::Width(
-                bv.get_width(),
-            ))));
-        }
-        let value = self.execution_model(bv)?.as_u64()?;
+        let value = self.scalar_model(bv)?;
         self.assert_bv(&bv._eq(&self.bvv(value, bv.get_width())));
         Some(value)
     }
@@ -586,6 +590,10 @@ fn model_queries_preserve_scope_width_and_taint() {
     ));
     let wide = x.concat(&solver.bvv(u64::MAX, 64));
     assert!(solver.evaluate(&wide).is_none());
+    assert_eq!(
+        solver.failure(),
+        Some(QueryError::Incomplete(Incomplete::Width(72)))
+    );
     assert_eq!(solver.hex_solution(&wide).unwrap(), "2affffffffffffffff");
     solver.push();
     solver.assert_bv(&x._eq(&solver.bvv(0, 8)));
