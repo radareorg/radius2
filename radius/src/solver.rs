@@ -2,6 +2,7 @@ use crate::value::Value;
 use boolector::option::{BtorOption, ModelGen, NumberFormat};
 pub use boolector::SolverResult;
 use boolector::{BVSolution, Btor, BV};
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -15,6 +16,12 @@ pub enum Incomplete {
     Unknown,
     Limit,
     Width(u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryError {
+    Unsat,
+    Incomplete(Incomplete),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -44,6 +51,8 @@ pub struct Solver {
     pub assertions: Vec<BitVec>,
     pub indexes: Vec<usize>,
     pub eval_max: usize,
+    // Preserve the first failure across legacy execution helpers with scalar return types.
+    failure: Cell<Option<QueryError>>,
 }
 
 impl Default for Solver {
@@ -64,6 +73,7 @@ impl Solver {
             assertions: Vec::with_capacity(256),
             indexes: Vec::with_capacity(256),
             eval_max,
+            failure: Cell::new(None),
         }
     }
 
@@ -75,6 +85,7 @@ impl Solver {
             assertions: Vec::with_capacity(256),
             indexes: self.indexes.clone(),
             eval_max: self.eval_max,
+            failure: self.failure.clone(),
         };
 
         solver.assertions = self
@@ -263,6 +274,7 @@ impl Solver {
             self.pop();
         }
         self.assertions.clear();
+        self.failure.set(None);
     }
 
     /// Constrain a scalar. Callers must explicitly slice wider terms.
@@ -412,47 +424,72 @@ impl Solver {
         bv
     }
 
-    // surprisingly fast binary search to max
-    pub fn max(&self, bv: &BitVec) -> u64 {
-        let _scope = self.query(false);
-
-        let len = bv.get_width();
-        let mut low = 0;
-        let mut high = 1 << (len - 1);
-
-        while high != low {
-            bv.ugte(&self.bvv(high, len)).assume();
-            while self.btor.sat() != SolverResult::Sat && high != low {
-                high = low + (high - low) / 2;
-                bv.ugte(&self.bvv(high, len)).assume();
-            }
-
-            let tmp = high;
-            high = high + (high - low) / 2;
-            low = tmp;
-        }
-        low
+    /// Failure of a scalar execution helper, retained until reset.
+    pub fn failure(&self) -> Option<QueryError> {
+        self.failure.get()
     }
 
-    pub fn min(&self, bv: &BitVec) -> u64 {
-        let _scope = self.query(false);
-
-        let len = bv.get_width();
-        let mut low = 0;
-        let mut high = 1 << (len - 1);
-
-        while high != low {
-            bv.ult(&self.bvv(high, len)).assume();
-            while self.btor.sat() == SolverResult::Sat && high != low {
-                high = low + (high - low) / 2;
-                bv.ult(&self.bvv(high, len)).assume();
+    fn record<T>(&self, result: Result<T, QueryError>) -> Option<T> {
+        if let Err(error) = &result {
+            if self.failure.get().is_none() {
+                self.failure.set(Some(*error));
             }
-
-            let tmp = high;
-            high = high + (high - low) / 2;
-            low = tmp;
         }
-        low
+        result.ok()
+    }
+
+    fn bound(&self, bv: &BitVec, maximum: bool) -> Result<u64, QueryError> {
+        let width = bv.get_width();
+        if width > 64 {
+            return Err(QueryError::Incomplete(Incomplete::Width(width)));
+        }
+        let _scope = self.query(false);
+        match self.btor.sat() {
+            SolverResult::Unsat => return Err(QueryError::Unsat),
+            SolverResult::Unknown => return Err(QueryError::Incomplete(Incomplete::Unknown)),
+            SolverResult::Sat => {}
+        }
+        let mut low = 0u64;
+        let mut high = u64::MAX >> (64 - width);
+        while low < high {
+            // Split into [low, mid] and [mid + 1, high], even at u64::MAX.
+            let mid = low + (high - low) / 2;
+            let upper = bv.ugt(&self.bvv(mid, width));
+            if maximum {
+                upper.assume();
+            } else {
+                upper.not().assume();
+            }
+            let possible = match self.btor.sat() {
+                SolverResult::Sat => true,
+                SolverResult::Unsat => false,
+                SolverResult::Unknown => return Err(QueryError::Incomplete(Incomplete::Unknown)),
+            };
+            if possible == maximum {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        Ok(low)
+    }
+
+    pub fn try_max(&self, bv: &BitVec) -> Result<u64, QueryError> {
+        self.bound(bv, true)
+    }
+
+    pub fn try_min(&self, bv: &BitVec) -> Result<u64, QueryError> {
+        self.bound(bv, false)
+    }
+
+    /// Legacy scalar API. On failure records the reason and returns zero.
+    pub fn max(&self, bv: &BitVec) -> u64 {
+        self.record(self.try_max(bv)).unwrap_or_default()
+    }
+
+    /// Legacy scalar API. On failure records the reason and returns zero.
+    pub fn min(&self, bv: &BitVec) -> u64 {
+        self.record(self.try_min(bv)).unwrap_or_default()
     }
 
     pub fn max_value(&self, value: &Value) -> u64 {
@@ -553,5 +590,23 @@ fn enumeration_is_bounded_and_only_assert_in_commits() {
             values: vec![],
             incomplete: None
         }
+    );
+}
+
+#[test]
+fn bounds_cover_unsigned_extremes_and_report_failures() {
+    let mut solver = Solver::default();
+    let x = solver.bv("bounded", 64);
+    assert_eq!(solver.try_min(&x), Ok(0));
+    assert_eq!(solver.try_max(&x), Ok(u64::MAX));
+    solver.assert_in(&x, &[9, 17, 222]);
+    assert_eq!(solver.try_min(&x), Ok(9));
+    assert_eq!(solver.try_max(&x), Ok(222));
+    solver.assert_in(&x, &[]);
+    assert_eq!(solver.try_max(&x), Err(QueryError::Unsat));
+    let wide = solver.bv("wide", 128);
+    assert_eq!(
+        solver.try_min(&wide),
+        Err(QueryError::Incomplete(Incomplete::Width(128)))
     );
 }
