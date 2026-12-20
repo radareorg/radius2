@@ -420,10 +420,21 @@ pub fn pop_bv(state: &mut State, n: u32) -> Value {
     Value::Symbolic(state.solver.to_bv(&value, n), value.get_taint())
 }
 
-//#[inline]
 pub fn pop_value(state: &mut State, set_size: bool, sign_ext: bool) -> Value {
     let item = state.stack.pop().unwrap_or_default();
+    resolve_stack_item(state, item, set_size, sign_ext)
+}
 
+pub fn pop_stack_value(
+    state: &mut State,
+    stack: &mut Vec<StackItem>,
+    set_size: bool,
+    sign_ext: bool,
+) -> Value {
+    resolve_stack_item(state, stack.pop().unwrap_or_default(), set_size, sign_ext)
+}
+
+fn resolve_stack_item(state: &mut State, item: StackItem, set_size: bool, sign_ext: bool) -> Value {
     let value = match item {
         StackItem::StackValue(val) => val,
         StackItem::StackRegister(index) => {
@@ -435,69 +446,18 @@ pub fn pop_value(state: &mut State, set_size: bool, sign_ext: bool) -> Value {
         }
     };
 
-    match &value {
-        Value::Concrete(_v, _t) => value,
-        Value::Symbolic(ov, t) => {
-            // check const and fits in u64
-            if ov.is_const() && ov.get_width() <= 64 {
-                Value::Concrete(ov.as_u64().unwrap(), *t)
-            } else {
-                let v = ov; //state.translate(&ov).unwrap();
-                let szdiff = SIZE as i32 - v.get_width() as i32;
-                if szdiff > 0 {
-                    if sign_ext {
-                        Value::Symbolic(v.sext(szdiff as u32), *t)
-                    } else {
-                        Value::Symbolic(v.uext(szdiff as u32), *t)
-                    }
-                } else {
-                    value
-                }
-            }
+    if let Value::Symbolic(bits, taint) = &value {
+        let width = bits.get_width();
+        if width <= SIZE as u32 && bits.is_const() {
+            return Value::Concrete(bits.as_u64().unwrap(), *taint);
+        }
+        if width < SIZE as u32 {
+            let extra = SIZE as u32 - width;
+            let extended = if sign_ext { bits.sext(extra) } else { bits.uext(extra) };
+            return Value::Symbolic(extended, *taint);
         }
     }
-}
-
-#[inline]
-pub fn pop_stack_value(
-    state: &mut State,
-    stack: &mut Vec<StackItem>,
-    set_size: bool,
-    sign_ext: bool,
-) -> Value {
-    let item = stack.pop().unwrap_or_default();
-
-    let value = match item {
-        StackItem::StackValue(val) => val,
-        StackItem::StackRegister(index) => {
-            if set_size {
-                let reg = state.registers.indexes.get(index).unwrap();
-                state.esil.last_sz = reg.reg_info.size as usize;
-            }
-            state.registers.get_value(index)
-        }
-    };
-
-    match &value {
-        Value::Concrete(_v, _t) => value,
-        Value::Symbolic(ov, t) => {
-            if ov.is_const() && ov.get_width() <= 64 {
-                Value::Concrete(ov.as_u64().unwrap(), *t)
-            } else {
-                let v = ov; //state.translate(&ov).unwrap();
-                let szdiff = SIZE as u32 - v.get_width();
-                if szdiff > 0 {
-                    if sign_ext {
-                        Value::Symbolic(v.sext(szdiff), *t)
-                    } else {
-                        Value::Symbolic(v.uext(szdiff), *t)
-                    }
-                } else {
-                    value
-                }
-            }
-        }
-    }
+    value
 }
 
 #[inline]

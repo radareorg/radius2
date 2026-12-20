@@ -524,3 +524,25 @@ fn delay_slots() {
     assert!(found);
 }
 
+
+#[test]
+fn esil_stack_widths() {
+    use crate::operations::{pop_stack_value, pop_value};
+    use crate::state::StackItem;
+    use crate::{Radius, Value};
+
+    let mut state = Radius::new("../tests/hello").entry_state();
+    for width in [8, 64, 128] {
+        let bits = state.solver.bv(&format!("bits{width}"), width);
+        let item = StackItem::StackValue(Value::Symbolic(bits, 7));
+        for signed in [false, true] {
+            state.stack.push(item.clone());
+            let mut other = vec![item.clone()];
+            let a = pop_value(&mut state, false, signed);
+            let b = pop_stack_value(&mut state, &mut other, false, signed);
+            assert_eq!(a.get_taint(), 7);
+            assert_eq!(a.as_bv().unwrap().get_width(), width.max(64));
+            assert_eq!(a.as_bv(), b.as_bv());
+        }
+    }
+}
