@@ -30,7 +30,7 @@ pub fn putchar(state: &mut State, args: &[Value]) -> Value {
 }
 
 fn readline(state: &mut State, args: &[Value]) -> Value {
-    let fd = state.solver.evalcon_to_u64(&args[0]).unwrap_or(0) as usize;
+    let fd = require_scalar!(state, &args[0]) as usize;
     let mut p = args[1].to_owned();
 
     loop {
@@ -70,7 +70,7 @@ pub fn getchar(state: &mut State, _args: &[Value]) -> Value {
 
 pub fn fprintf(state: &mut State, args: &[Value]) -> Value {
     let fd = fileno(state, &args[0..1]);
-    let fdn = state.solver.evalcon_to_u64(&fd).unwrap_or(1);
+    let fdn = require_scalar!(state, &fd);
     let formatted = format::format(state, &args[1..]);
     let ret = vc(formatted.len() as u64);
     state.filesystem.write(fdn as usize, formatted);
@@ -102,7 +102,7 @@ pub fn printf(state: &mut State, args: &[Value]) -> Value {
 }
 
 pub fn scanf(state: &mut State, args: &[Value]) -> Value {
-    let addr = state.solver.evalcon_to_u64(&args[0]).unwrap_or(0);
+    let addr = require_scalar!(state, &args[0]);
     let fmt = state.memory_read_cstring(addr);
     let length = if fmt.starts_with("%") && fmt.ends_with("s") && fmt.len() > 2 {
         vc(fmt[1..fmt.len() - 1].parse::<u64>().unwrap_or(MAX_LEN))
@@ -218,14 +218,14 @@ pub fn perror(state: &mut State, args: &[Value]) -> Value {
 
 pub fn fputc(state: &mut State, args: &[Value]) -> Value {
     let fd = fileno(state, &args[1..2]);
-    let fdn = state.solver.evalcon_to_u64(&fd).unwrap_or(1) as usize;
+    let fdn = require_scalar!(state, &fd) as usize;
     state.filesystem.write(fdn, vec![args[0].to_owned()]);
     vc(0)
 }
 
 pub fn feof(state: &mut State, args: &[Value]) -> Value {
     let fd = fileno(state, &args[1..2]);
-    let fdn = state.solver.evalcon_to_u64(&fd).unwrap_or(1) as usize;
+    let fdn = require_scalar!(state, &fd) as usize;
     let f = &state.filesystem.files[fdn];
     vc((f.position != f.content.len() - 1) as u64)
 }
@@ -387,7 +387,7 @@ pub fn strncmp(state: &mut State, args: &[Value]) -> Value {
 // idk if I will ever do this ^. it is super complicated
 // and the performance would likely be bad anyway
 pub fn memmem(state: &mut State, args: &[Value]) -> Value {
-    let len = state.solver.evalcon_to_u64(&args[3]).unwrap() as usize;
+    let len = require_scalar!(state, &args[3]) as usize;
     let mut needle_val = state.memory_read_value(&args[2], len);
 
     // necessary as concrete values will not search for end nulls
@@ -404,7 +404,7 @@ pub fn memmem(state: &mut State, args: &[Value]) -> Value {
 pub fn strstr(state: &mut State, args: &[Value]) -> Value {
     let dlen = state.memory_strlen(&args[0], &vc(MAX_LEN));
     let slen = state.memory_strlen(&args[1], &vc(MAX_LEN));
-    let len = state.solver.evalcon_to_u64(&slen).unwrap() as usize;
+    let len = require_scalar!(state, &slen) as usize;
     let needle_val = state.memory_read_value(&args[0], len);
     memchr_helper(state, &[args[0].to_owned(), needle_val, dlen], false)
 }
@@ -559,7 +559,7 @@ pub fn fseek(state: &mut State, args: &[Value]) -> Value {
 
 pub fn ftell(state: &mut State, args: &[Value]) -> Value {
     let fd = fileno(state, &[args[0].to_owned()]);
-    let fdn = state.solver.evalcon_to_u64(&fd).unwrap_or_default() as usize;
+    let fdn = require_scalar!(state, &fd) as usize;
     vc(state.filesystem.files[fdn].position as u64)
 }
 
@@ -608,7 +608,7 @@ pub fn strtoll(state: &mut State, args: &[Value]) -> Value {
 
 // this is string to double not int... do something horrific for now
 pub fn strtod(state: &mut State, args: &[Value]) -> Value {
-    let addr = state.solver.evalcon_to_u64(&args[0]).unwrap_or_default();
+    let addr = require_scalar!(state, &args[0]);
     vc(state
         .memory_read_cstring(addr)
         .parse::<f64>()
@@ -617,7 +617,7 @@ pub fn strtod(state: &mut State, args: &[Value]) -> Value {
 }
 
 pub fn strtof(state: &mut State, args: &[Value]) -> Value {
-    let addr = state.solver.evalcon_to_u64(&args[0]).unwrap_or_default();
+    let addr = require_scalar!(state, &args[0]);
     vc(state
         .memory_read_cstring(addr)
         .parse::<f32>()
@@ -723,7 +723,7 @@ pub fn fork(state: &mut State, args: &[Value]) -> Value {
 }
 
 pub fn brk(state: &mut State, args: &[Value]) -> Value {
-    let addr = state.solver.evalcon_to_u64(&args[0]).unwrap();
+    let addr = require_scalar!(state, &args[0]);
     let current = syscall::sbrk(state, &[vc(0)]).as_u64();
     let new = syscall::brk(state, args).as_u64();
     if current.unwrap() == addr || new.unwrap() != addr {
@@ -742,7 +742,7 @@ pub fn getpagesize(_state: &mut State, _args: &[Value]) -> Value {
 }
 
 pub fn gethostname(state: &mut State, args: &[Value]) -> Value {
-    let addr = state.solver.evalcon_to_u64(&args[0]).unwrap_or(0);
+    let addr = require_scalar!(state, &args[0]);
     state.memory_write_string(addr, "radius");
     vc(0)
 }
@@ -794,13 +794,13 @@ pub fn getopt(state: &mut State, args: &[Value]) -> Value {
 
     let ptr = state.memory.bits / 8;
     let optind_val = state.memory_read_value(&vc(OPTIND), 4);
-    let optind = state.solver.evalcon_to_u64(&optind_val).unwrap_or(1);
-    let argc = state.solver.evalcon_to_u64(&args[0]).unwrap_or(1);
+    let optind = require_scalar!(state, &optind_val);
+    let argc = require_scalar!(state, &args[0]);
 
     if optind >= argc {
         vc(-1i64 as u64)
     } else {
-        let optstr_addr = state.solver.evalcon_to_u64(&args[2]).unwrap_or(0);
+        let optstr_addr = require_scalar!(state, &args[2]);
         let optstr = state.memory_read_cstring(optstr_addr);
 
         let argv_addr = state.memory_read_ptr(&args[1].add(&vc(optind * ptr)));
@@ -854,11 +854,14 @@ pub fn getenv(state: &mut State, args: &[Value]) -> Value {
     loop {
         let var_ptr = state.memory_read_value(&env_ptr, bits / 8);
 
-        if state.solver.check_sat(&var_ptr.eq(&vc(0))) {
+        if state.check(&var_ptr.eq(&vc(0))) {
             state.assert(&var_ptr.eq(&vc(0)));
             break;
         }
 
+        if state.sync_failure() {
+            return Value::default();
+        }
         let full_length = state.memory_strlen(&var_ptr, &vc(MAX_LEN));
         let name_end = state.memory_search(&var_ptr, &eqs, &full_length, false);
 

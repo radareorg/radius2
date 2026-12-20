@@ -117,7 +117,7 @@ pub fn format_one(
             } else {
                 must_be_formats(state, &c, &NONUINTS);
                 let cl = tolower(state, std::slice::from_ref(&c));
-                let cc = state.solver.evalcon_to_u64(&cl).unwrap_or(0) as u8;
+                let cc = require_scalar!(state, &cl) as u8;
 
                 match cc as char {
                     'c' => result.push(arg.and(&vc(0xff))),
@@ -201,7 +201,7 @@ fn format_int(state: &mut State, _c: &Value, arg: &Value, pre: &str) -> Vec<Valu
 }
 
 fn format_float(state: &mut State, _c: &Value, arg: &Value) -> Vec<Value> {
-    let f = f32::from_bits(state.solver.evalcon_to_u64(arg).unwrap_or_default() as u32);
+    let f = f32::from_bits(require_scalar!(state, arg) as u32);
     format!("{:e}", f).chars().map(|c| vc(c as u64)).collect() // jank
 }
 
@@ -273,7 +273,7 @@ pub fn scan_one(state: &mut State, formatstr: &mut Vec<Value>, arg: &Value, data
             } else {
                 must_be_formats(state, &c, &NONUINTS);
                 let cl = tolower(state, &[c]);
-                let cc = state.solver.evalcon_to_u64(&cl).unwrap_or(0) as u8;
+                let cc = require_scalar!(state, &cl) as u8;
 
                 match cc as char {
                     'c' => state.memory_write_value(arg, data, 1),
@@ -305,7 +305,7 @@ pub fn scan_int(state: &mut State, arg: &Value, data: &mut Value) {
 }
 
 pub fn scan_float(state: &mut State, arg: &Value, data: &mut Value) {
-    let addr = state.solver.evalcon_to_u64(data).unwrap_or_default();
+    let addr = require_scalar!(state, data);
     let fs = state.memory_read_cstring(addr);
     let f = fs.parse::<f32>().unwrap_or_default();
     state.memory_write_value(arg, &vc(f32::to_bits(f) as u64), 4);

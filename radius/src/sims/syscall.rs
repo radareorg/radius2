@@ -39,15 +39,15 @@ pub fn syscall(syscall_name: &str, state: &mut State, args: &[Value]) -> Value {
 
 // get actual syscall and recall ..
 pub fn indirect(state: &mut State, args: &[Value]) -> Value {
-    let sn = state.solver.evalcon_to_u64(&args[0]).unwrap();
+    let sn = require_scalar!(state, &args[0]);
     let sys_str = state.r2api.get_syscall_str(sn).unwrap();
     syscall(sys_str.as_str(), state, &args[1..])
 }
 
 pub fn open(state: &mut State, args: &[Value]) -> Value {
-    let addr = state.solver.evalcon_to_u64(&args[0]).unwrap();
+    let addr = require_scalar!(state, &args[0]);
     let len = state.memory_strlen(&args[0], &Value::Concrete(MAX_LEN, 0));
-    let length = state.solver.evalcon_to_u64(&len).unwrap();
+    let length = require_scalar!(state, &len);
     let path = state.memory_read_string(addr, length as usize);
     if let Some(fd) = state.filesystem.open(path.as_str(), FileMode::Read) {
         Value::Concrete(fd as u64, 0)
@@ -62,13 +62,13 @@ pub fn openat(state: &mut State, args: &[Value]) -> Value {
 }
 
 pub fn close(state: &mut State, args: &[Value]) -> Value {
-    let fd = state.solver.evalcon_to_u64(&args[0]);
-    state.filesystem.close(fd.unwrap() as usize);
+    let fd = require_scalar!(state, &args[0]);
+    state.filesystem.close(fd as usize);
     Value::Concrete(0, 0)
 }
 
 pub fn read(state: &mut State, args: &[Value]) -> Value {
-    let fd = state.solver.evalcon_to_u64(&args[0]).unwrap();
+    let fd = require_scalar!(state, &args[0]);
     let length = state.solver.max_value(&args[2]) & 0xffffffff;
     let data = state.filesystem.read(fd as usize, length as usize);
     let len = data.len();
@@ -77,7 +77,7 @@ pub fn read(state: &mut State, args: &[Value]) -> Value {
 }
 
 pub fn write(state: &mut State, args: &[Value]) -> Value {
-    let fd = state.solver.evalcon_to_u64(&args[0]).unwrap();
+    let fd = require_scalar!(state, &args[0]);
     let data = state.memory_read(&args[1], &args[2]);
     let len = data.len();
     state.filesystem.write(fd as usize, data);
@@ -85,9 +85,9 @@ pub fn write(state: &mut State, args: &[Value]) -> Value {
 }
 
 pub fn access(state: &mut State, args: &[Value]) -> Value {
-    let addr = state.solver.evalcon_to_u64(&args[0]).unwrap();
+    let addr = require_scalar!(state, &args[0]);
     let len = state.memory_strlen(&args[0], &Value::Concrete(MAX_LEN, 0));
-    let length = state.solver.evalcon_to_u64(&len).unwrap();
+    let length = require_scalar!(state, &len);
     let path = state.memory_read_string(addr, length as usize);
     state.filesystem.access(path.as_str())
 }
@@ -132,11 +132,12 @@ pub fn access(state: &mut State, args: &[Value]) -> Value {
 */
 
 pub fn stat(state: &mut State, args: &[Value]) -> Value {
-    let path_addr = state.solver.evalcon_to_u64(&args[0]).unwrap();
+    let path_addr = require_scalar!(state, &args[0]);
     let path_len = state.memory_strlen(&args[0], &Value::Concrete(4096, 0)); // idk
-    let path = state.memory_read_string(path_addr, path_len.as_u64().unwrap() as usize);
+    let len = require_scalar!(state, &path_len);
+    let path = state.memory_read_string(path_addr, len as usize);
     let statopt = state.filesystem.stat(&path);
-    let statbuf = state.solver.evalcon_to_u64(&args[1]).unwrap();
+    let statbuf = require_scalar!(state, &args[1]);
 
     if let Some(statdata) = statopt {
         // oof this is just one case, any different bits, arch, or os could be different
@@ -219,7 +220,7 @@ pub fn stat(state: &mut State, args: &[Value]) -> Value {
 }
 
 pub fn fstat(state: &mut State, args: &[Value]) -> Value {
-    let fd = state.solver.evalcon_to_u64(&args[0]).unwrap();
+    let fd = require_scalar!(state, &args[0]);
     let path = state.filesystem.getpath(fd as usize).unwrap_or_default();
     let path_addr = state.memory.alloc(&Value::Concrete(path.len() as u64, 0));
     state.memory_write_string(path_addr, &path);
@@ -232,9 +233,9 @@ pub fn lstat(state: &mut State, args: &[Value]) -> Value {
 }
 
 pub fn lseek(state: &mut State, args: &[Value]) -> Value {
-    let fd = state.solver.evalcon_to_u64(&args[0]).unwrap();
-    let pos = state.solver.evalcon_to_u64(&args[1]).unwrap();
-    let whence = state.solver.evalcon_to_u64(&args[2]).unwrap();
+    let fd = require_scalar!(state, &args[0]);
+    let pos = require_scalar!(state, &args[1]);
+    let whence = require_scalar!(state, &args[2]);
     let result = state
         .filesystem
         .seek(fd as usize, pos as usize, whence as usize);
@@ -254,9 +255,9 @@ pub fn success(_state: &mut State, _args: &[Value]) -> Value {
 pub fn mmap(state: &mut State, args: &[Value]) -> Value {
     // we can't do symbolic mmaps
     // this is beyond science
-    let mut addr = state.solver.evalcon_to_u64(&args[0]).unwrap();
-    let size = state.solver.evalcon_to_u64(&args[1]).unwrap();
-    let prot = state.solver.evalcon_to_u64(&args[2]).unwrap();
+    let mut addr = require_scalar!(state, &args[0]);
+    let size = require_scalar!(state, &args[1]);
+    let prot = require_scalar!(state, &args[2]);
 
     if addr == 0 {
         addr = state.memory_alloc(&args[1]).as_u64().unwrap();
@@ -270,7 +271,7 @@ pub fn mmap(state: &mut State, args: &[Value]) -> Value {
 }
 
 pub fn munmap(state: &mut State, args: &[Value]) -> Value {
-    let addr = state.solver.evalcon_to_u64(&args[0]).unwrap();
+    let addr = require_scalar!(state, &args[0]);
 
     let mut ind = -1i32 as usize;
     for (i, seg) in state.memory.segs.iter().enumerate() {
@@ -289,12 +290,12 @@ pub fn munmap(state: &mut State, args: &[Value]) -> Value {
 }
 
 pub fn brk(state: &mut State, args: &[Value]) -> Value {
-    let addr = state.solver.evalcon_to_u64(&args[0]).unwrap();
+    let addr = require_scalar!(state, &args[0]);
     Value::Concrete(state.memory.brk(addr), 0)
 }
 
 pub fn sbrk(state: &mut State, args: &[Value]) -> Value {
-    let inc = state.solver.evalcon_to_u64(&args[0]).unwrap();
+    let inc = require_scalar!(state, &args[0]);
     Value::Concrete(state.memory.sbrk(inc), 0)
 }
 

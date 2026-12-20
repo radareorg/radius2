@@ -614,3 +614,22 @@ fn scheduler_separates_unknown_unsat_and_truncated_states() {
         StateStatus::Incomplete(Incomplete::Limit)
     );
 }
+
+#[test]
+fn unresolved_syscall_argument_stops_before_io() {
+    use crate::{sims::syscall, Incomplete, Radius, StateStatus};
+    use boolector::option::BtorOption;
+    use std::time::Duration;
+
+    let mut state = Radius::new("../tests/hello").entry_state();
+    let fd = state.symbolic_value("fd", 64);
+    state
+        .solver
+        .btor
+        .set_opt(BtorOption::SolverTimeout(Some(Duration::ZERO)));
+    state.filesystem.files[0].position = 7;
+    syscall::close(&mut state, &[fd]);
+    assert_eq!(state.filesystem.files[0].position, 7);
+    assert_eq!(state.status, StateStatus::Incomplete(Incomplete::Unknown));
+    assert!(state.solver.assertions.is_empty());
+}

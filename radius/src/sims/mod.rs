@@ -1,6 +1,20 @@
 use crate::state::State;
 use crate::value::Value;
 
+// Simulation callbacks have fixed return types. Stop before doing I/O when a
+// required argument cannot be resolved. The processor discards the return value.
+macro_rules! require_scalar {
+    ($state:expr, $value:expr) => {
+        match $state.solver.evalcon_to_u64($value) {
+            Some(value) => value,
+            None => {
+                $state.sync_failure();
+                return Default::default();
+            }
+        }
+    };
+}
+
 pub mod format;
 pub mod fs;
 pub mod libc;
