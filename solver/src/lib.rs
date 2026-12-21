@@ -3,6 +3,8 @@
 //! Terms belong to one solver family. Clones share immutable gates but have
 //! independent assertions, scopes and budgets.
 
+mod query;
+pub use query::{Completion, Enumeration};
 mod sat;
 mod word;
 
@@ -15,6 +17,7 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     InvalidWidth,
+    ScalarTooWide,
     WidthMismatch,
     ForeignTerm,
     ExpectedPredicate,

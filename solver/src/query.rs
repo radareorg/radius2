@@ -1,0 +1,83 @@
+use crate::{index, BitVec, Error, Outcome, Solver, Stop};
+use std::rc::Rc;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Completion {
+    Complete,
+    Limit,
+    Unknown(Stop),
+}
+
+#[derive(Debug)]
+pub struct Enumeration {
+    pub values: Vec<u64>,
+    pub completion: Completion,
+}
+
+impl Solver {
+    /// Enumerate distinct scalar values without adding persistent constraints.
+    /// One final check distinguishes an exact fit from a truncated result.
+    pub fn enumerate(&self, term: &BitVec, limit: usize) -> Result<Enumeration, Error> {
+        if !Rc::ptr_eq(&self.arena, &term.arena) {
+            return Err(Error::ForeignTerm);
+        }
+        if term.width() > 64 {
+            return Err(Error::ScalarTooWide);
+        }
+        let mut branch = self.clone();
+        let mut values = Vec::new();
+        let completion = loop {
+            match branch.check() {
+                Outcome::Unsat => break Completion::Complete,
+                Outcome::Unknown(reason) => break Completion::Unknown(reason),
+                Outcome::Sat(_) if values.len() == limit => break Completion::Limit,
+                Outcome::Sat(model) => {
+                    let value = model.u64(term).ok_or(Error::ScalarTooWide)?;
+                    values.push(value);
+                    let constant = self.constant(value, term.width())?;
+                    branch.assert(&term.eq(&constant)?.not())?;
+                }
+            }
+        };
+        Ok(Enumeration { values, completion })
+    }
+
+    /// Return a witness attaining the smallest unsigned value of this term.
+    pub fn unsigned_min(&self, term: &BitVec) -> Result<Outcome, Error> {
+        self.extreme(term, false)
+    }
+
+    /// Return a witness attaining the largest unsigned value of this term.
+    pub fn unsigned_max(&self, term: &BitVec) -> Result<Outcome, Error> {
+        self.extreme(term, true)
+    }
+
+    fn extreme(&self, term: &BitVec, maximum: bool) -> Result<Outcome, Error> {
+        if !Rc::ptr_eq(&self.arena, &term.arena) {
+            return Err(Error::ForeignTerm);
+        }
+        let mut roots = self.assertions.clone();
+        let mut witness = match self.check() {
+            Outcome::Sat(m) => m,
+            other => return Ok(other),
+        };
+        // Optimize from the most significant bit. A matching witness
+        // already proves the preferred bit is possible under this prefix.
+        for &bit in term.bits.iter().rev() {
+            let preferred = if maximum { bit } else { -bit };
+            roots.push(preferred);
+            if witness.values[index(bit)] ^ (bit < 0) == maximum {
+                continue;
+            }
+            match self.run(&roots) {
+                Outcome::Sat(m) => witness = m,
+                Outcome::Unsat => {
+                    roots.pop();
+                    roots.push(-preferred);
+                }
+                other => return Ok(other),
+            }
+        }
+        Ok(Outcome::Sat(witness))
+    }
+}
