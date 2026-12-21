@@ -81,3 +81,10 @@ retains terms until the last solver, term and model in its family are dropped.
 Use fresh solver families for unrelated batches and bound widths before
 building expressions from untrusted input. Arrays, quantifiers and SMT-LIB
 parsing are outside this crate's scope.
+
+## Local benchmarks
+
+Run `cargo test --release -p radius-solver --test performance -- --ignored --nocapture`
+to measure repeated checks. Each timing is the median of seven batches of
+100 checks after warmup. Construction is excluded. The arithmetic case
+includes scalar model extraction and varies the position of unused words.
