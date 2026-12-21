@@ -100,6 +100,14 @@ fn main() {
         return;
     }
 
+    if let Err(message) = run(&matches) {
+        eprintln!("radius2: {message}");
+        process::exit(1);
+    }
+}
+
+fn run(matches: &cli::Args<'_>) -> Result<(), Box<dyn std::error::Error>> {
+    let timeout = matches.timeout;
     let libpaths = matches.values("libs");
 
     let debug = matches.has("verbose") || matches.has("color");
@@ -151,10 +159,10 @@ fn main() {
         process::exit(1);
     }
 
-    let mut radius = Radius::new_with_options(matches.value("path"), &options);
+    let mut radius = Radius::try_new_with_options(matches.value("path"), &options)?;
 
     if !dir.exists() {
-        fs::create_dir(dir).unwrap();
+        fs::create_dir(dir)?;
     }
 
     let max_states = matches.value("max").unwrap_or("256").parse().unwrap_or(256);
@@ -172,21 +180,16 @@ fn main() {
     }
 
     // set breakpoints, avoids, and merges
-    let mut bps: Vec<u64> = matches
-        .values("break")
-        .iter()
-        .map(|x| radius.get_address(x).unwrap())
-        .collect();
-    let mut avoid: Vec<u64> = matches
-        .values("avoid")
-        .iter()
-        .map(|x| radius.get_address(x).unwrap())
-        .collect();
-    let merges: Vec<u64> = matches
-        .values("merge")
-        .iter()
-        .map(|x| radius.get_address(x).unwrap())
-        .collect();
+    let mut addresses = |key| {
+        matches
+            .values(key)
+            .iter()
+            .map(|x| radius.get_address(x))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let mut bps = addresses("break")?;
+    let mut avoid = addresses("avoid")?;
+    let merges = addresses("merge")?;
 
     let mut analyzed = false;
     // get code references to strings and add them to the avoid list
@@ -195,7 +198,7 @@ fn main() {
         radius.analyze(3);
         analyzed = true;
         for &string in matches.values("avoid-strings") {
-            for location in radius.r2api.search_strings(string).unwrap() {
+            for location in radius.r2api.search_strings(string)? {
                 avoid.extend(
                     radius
                         .r2api
@@ -215,7 +218,7 @@ fn main() {
             radius.analyze(3);
         }
         for &string in matches.values("break-strings") {
-            for location in radius.r2api.search_strings(string).unwrap() {
+            for location in radius.r2api.search_strings(string)? {
                 bps.extend(
                     radius
                         .r2api
@@ -239,7 +242,7 @@ fn main() {
     }
 
     let mut state = if let Some(address) = matches.value("address") {
-        let addr = radius.get_address(address).unwrap_or(0);
+        let addr = radius.get_address(address)?;
         if path.starts_with("frida:") {
             radius.frida_state(addr)
         } else if path.starts_with("gdb:") || path.starts_with("dbg:") {
@@ -268,13 +271,21 @@ fn main() {
         }
 
         // Let radare2 parse hexadecimal lengths and arithmetic expressions.
-        let length = radius.get_address(len).unwrap_or(8) as u32;
-        let sym_value = state.symbolic_value(sym_name, length);
-        symbol_map.insert(sym_name, sym_value.as_bv().unwrap());
-        state.context.insert(sym_name.to_owned(), vec![sym_value]);
+        let bits = radius.get_address(len)?;
+        if bits == 0 || bits > u64::from(u32::MAX) {
+            return Err(format!("invalid bit width {len} for {sym_name}").into());
+        }
+        if symbol_map.contains_key(sym_name) {
+            return Err(format!("duplicate symbol {sym_name}").into());
+        }
+        let bv = state.bv(sym_name, bits as u32);
+        state
+            .context
+            .insert(sym_name.to_owned(), vec![Value::Symbolic(bv.clone(), 0)]);
+        symbol_map.insert(sym_name, bv);
 
-        if sym_name.to_lowercase() == "stdin" {
-            files.extend(vec!["0", sym_name]);
+        if sym_name.eq_ignore_ascii_case("stdin") {
+            files.extend(["0", sym_name]);
             has_stdin = true;
         }
     }
@@ -325,7 +336,9 @@ fn main() {
 
     // collect the symbol constraints
     for &[name, constraint] in matches.values("constrain").as_chunks::<2>().0 {
-        let bv = &symbol_map[name];
+        let bv = symbol_map
+            .get(name)
+            .ok_or_else(|| format!("unknown symbol {name}"))?;
         state.constrain_bytes_bv(bv, constraint.strip_prefix('@').unwrap_or(constraint));
     }
 
@@ -337,7 +350,7 @@ fn main() {
 
     for &[file, name] in files.as_chunks::<2>().0 {
         if let Some(sym) = symbol_map.get(name) {
-            let length = symbol_map[name].get_width() as usize;
+            let length = sym.get_width() as usize;
             let value = Value::Symbolic(sym.clone(), 0);
             let bytes = state.unpack(&value, length / 8);
             if let Ok(fd) = file.parse() {
@@ -376,11 +389,16 @@ fn main() {
         let mut value = if let Some(Word::Literal(val)) = lit {
             val
         } else if let Some(bv) = symbol_map.get(valstr) {
-            Value::Symbolic(bv.slice(length - 1, 0), 0)
+            state.solver.to_sym(&Value::Symbolic(bv.clone(), 0), length)
         } else {
-            // this is a real workaround of the system
-            // i need a better place for these kinds of utils
             let bytes = valstr.as_bytes();
+            let Some(first) = bytes.first() else {
+                return Err("--set expects a nonempty value".into());
+            };
+            let needed = bytes.len() * 8 - first.leading_zeros() as usize;
+            if needed > length as usize {
+                return Err(format!("--set value does not fit {length} bits").into());
+            }
             let bv = BV::from_hex_str(
                 state.solver.btor.clone(),
                 hex_encode(bytes).as_str(),
@@ -423,18 +441,13 @@ fn main() {
         let result = if !matches.has("merge-all") {
             radius.run(state, threads)
         } else {
-            let mut states = radius.run_all(state);
-            let count = states.len();
-
-            if !states.is_empty() {
-                let mut end = states.remove(0);
-                for _ in 1..count {
-                    end.merge(&mut states.remove(0));
-                }
-                Some(end)
-            } else {
-                None
-            }
+            radius
+                .run_all(state)
+                .into_iter()
+                .reduce(|mut end, mut other| {
+                    end.merge(&mut other);
+                    end
+                })
         };
 
         if let Some(state) = radius.incomplete_states().first() {
@@ -456,19 +469,18 @@ fn main() {
             for &[name, con] in matches.values("constrain-after").as_chunks::<2>().0 {
                 let cons = con.strip_prefix('@').unwrap_or(con);
 
-                if symbol_map.contains_key(name) {
-                    let bv = &symbol_map[name];
+                if let Some(bv) = symbol_map.get(name) {
                     end_state.constrain_bytes_bv(bv, cons);
                 } else if files.contains(&name) {
                     end_state.constrain_file(name, cons);
                 } else if let Ok(fd) = name.parse::<usize>() {
                     end_state.constrain_fd(fd, cons);
                 } else if let Some(_reg) = end_state.registers.get_register(name) {
-                    let val = radius.r2api.get_address(cons).unwrap();
+                    let val = radius.r2api.get_address(cons)?;
                     end_state.assert(&end_state.registers.get_with_alias(name).eq(&vc(val)));
                 } else if let Ok(addr) = radius.r2api.get_address(name) {
                     let mem = end_state.memory.read_value(addr, 4);
-                    let val = radius.r2api.get_address(cons).unwrap();
+                    let val = radius.r2api.get_address(cons)?;
                     end_state.assert(&mem.eq(&vc(val)));
                 }
             }
@@ -502,7 +514,9 @@ fn main() {
                 println!()
             };
             for symbol in symbol_names {
-                let bv = end_state.translate(&symbol_map[symbol]).unwrap();
+                let bv = end_state
+                    .translate(&symbol_map[symbol])
+                    .ok_or_else(|| format!("cannot translate symbol {symbol}"))?;
                 if do_json {
                     let hex = end_state
                         .solver
@@ -570,10 +584,13 @@ fn main() {
             file_counts.insert(symbol, 0);
         }
 
-        while !states.is_empty() {
-            let num_states = states.len();
-            let mut s = states.pop_front().unwrap();
-            let cpc = s.registers.get_pc().as_u64().unwrap();
+        while let Some(mut s) = states.pop_front() {
+            let num_states = states.len() + 1;
+            let cpc = s
+                .registers
+                .get_pc()
+                .as_u64()
+                .ok_or("expected a concrete program counter")?;
 
             radius.processor.fetch_instruction(&mut s, cpc);
             let tn = radius.processor.instructions[&cpc].instruction.type_num;
@@ -584,7 +601,11 @@ fn main() {
             }
 
             for mut new_state in new_states {
-                let pc = new_state.registers.get_pc().as_u64().unwrap();
+                let pc = new_state
+                    .registers
+                    .get_pc()
+                    .as_u64()
+                    .ok_or("expected a concrete program counter")?;
                 let active = new_state.status == StateStatus::Active;
                 if pcs.entry(pc).and_modify(|c| *c += 1).or_insert(1) > &mut 1 {
                     if active && num_states <= max_states {
@@ -595,7 +616,9 @@ fn main() {
                 // after (conditional) calls and jumps
                 if tn & 0xf == 1 || tn & 0xf == 4 {
                     for symbol in symbol_map.keys() {
-                        let val = new_state.translate(&symbol_map[symbol]).unwrap();
+                        let val = new_state
+                            .translate(&symbol_map[symbol])
+                            .ok_or_else(|| format!("cannot translate symbol {symbol}"))?;
 
                         let bytes = new_state.evaluate_bytes_bv(&val);
                         require_complete(&new_state, do_json);
@@ -603,7 +626,7 @@ fn main() {
                             if !solutions.contains(&bytes) {
                                 let c = file_counts[symbol];
                                 let filename = &format!("{}{:04}", symbol, c);
-                                fs::write(dir.join(filename), &bytes).unwrap();
+                                fs::write(dir.join(filename), &bytes)?;
                                 file_counts.insert(symbol, c + 1);
                                 solutions.insert(bytes);
                             }
@@ -634,6 +657,7 @@ fn main() {
     }
 
     radius.close();
+    Ok(())
 }
 
 #[test]

@@ -50,3 +50,20 @@ fn attached_values_and_grouped_flags_run_the_same_fixture() {
     assert_eq!(json["stdout"], "hello\n\n");
     assert_eq!(json["stderr"], "");
 }
+
+#[test]
+fn invalid_solver_inputs_return_errors_before_native_construction() {
+    for args in [
+        &["-s", "x", "0"][..],
+        &["-s", "x", "8", "-s", "x", "8"],
+        &["-S", "rax", "A", "3"],
+    ] {
+        let out = run(&[&["-p../tests/hello"][..], args].concat());
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("radius2: "),
+            "{:?}",
+            out
+        );
+    }
+}

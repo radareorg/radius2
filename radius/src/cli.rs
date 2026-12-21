@@ -127,7 +127,7 @@ impl<'a> Args<'a> {
                 let (name, tail) = if long {
                     rest.split_at(rest.find('=').unwrap_or(rest.len()))
                 } else {
-                    rest.split_at(rest.chars().next().unwrap().len_utf8())
+                    rest.split_at(rest.ceil_char_boundary(1))
                 };
                 let &(_, key, kind, _) = OPTIONS
                     .iter()
