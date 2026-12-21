@@ -494,7 +494,8 @@ impl Memory {
 
     /// read `length` bytes from memory at `addr` into `data`
     pub fn read(&mut self, addr: u64, length: usize, data: &mut [Value]) {
-        if length == 0 || data.is_empty() {
+        let length = length.min(data.len());
+        if length == 0 {
             return;
         }
         let make_sym = self.blank && !self.check_permission(addr, length as u64, 'i');
@@ -502,7 +503,7 @@ impl Memory {
         let size = READ_CACHE as u64;
         let mask = -1i64 as u64 ^ (size - 1);
         let not_mask = size - 1;
-        let chunks = (((addr & not_mask) + length as u64) / size) + 1;
+        let chunks = ((addr & not_mask) + length as u64).div_ceil(size);
 
         let mut index = 0;
         for count in 0..chunks {
@@ -527,7 +528,7 @@ impl Memory {
                 self.mem.entry(caddr).or_insert(vals)
             };
 
-            while index < length && offset < size && data.len() > index {
+            while index < length && offset < size {
                 data[index] = mem[offset as usize].to_owned();
                 index += 1;
                 offset += 1;
@@ -591,10 +592,13 @@ impl Memory {
     /// write `length` bytes to memory at `addr` from `data`
     pub fn write(&mut self, addr: u64, data: &mut [Value]) {
         let length = data.len();
+        if length == 0 {
+            return;
+        }
         let size = READ_CACHE as u64;
         let mask = -1i64 as u64 ^ (size - 1);
         let not_mask = size - 1;
-        let chunks = (((addr & not_mask) + length as u64) / size) + 1;
+        let chunks = ((addr & not_mask) + length as u64).div_ceil(size);
 
         let mut index = 0;
         for count in 0..chunks {

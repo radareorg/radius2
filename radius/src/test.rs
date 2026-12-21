@@ -791,3 +791,18 @@ fn cloned_registers_share_metadata_until_edited() {
     assert!(state.registers.regs.contains_key("rax"));
     assert!(state.registers.aliases.contains_key("PC"));
 }
+
+#[test]
+fn memory_stops_at_page_boundaries() {
+    use crate::{memory::READ_CACHE, vc, Radius};
+    let mut memory = Radius::new("../tests/hello").entry_state().memory;
+    let base = 0x100000;
+    let next = base + READ_CACHE as u64;
+    memory.write(base, &mut vec![vc(42); READ_CACHE]);
+    assert!(!memory.in_memory(next));
+    memory.write(next + 1, &mut []);
+    let mut data = [vc(0)];
+    memory.read(next - 1, 2, &mut data);
+    assert_eq!(data, [vc(42)]);
+    assert!(!memory.in_memory(next));
+}
