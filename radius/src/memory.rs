@@ -575,13 +575,7 @@ impl Memory {
     pub fn read_bytes(&mut self, addr: u64, length: usize, solver: &mut Solver) -> Vec<u8> {
         let mut data = vec![Value::Concrete(0, 0); length];
         self.read(addr, length, &mut data);
-        solver.push();
-        let data_u8 = data
-            .iter()
-            .map(|d| solver.evalcon_to_u64(d).map(|n| n as u8))
-            .collect::<Option<Vec<_>>>();
-        solver.pop();
-        data_u8.unwrap_or_default()
+        solver.read_bytes(&data).unwrap_or_default()
     }
 
     //read utf8 string

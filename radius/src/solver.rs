@@ -249,18 +249,47 @@ impl Solver {
 
     /// Query one model of the current assertions, including wide and partial values.
     pub fn model(&self, bv: &BitVec) -> Result<BVSolution, SolverResult> {
+        self.with_model(|| bv.get_a_solution())
+    }
+
+    fn with_model<T>(&self, read: impl FnOnce() -> T) -> Result<T, SolverResult> {
         let _scope = self.query(true);
         match self.sat() {
-            SolverResult::Sat => Ok(bv.get_a_solution()),
+            SolverResult::Sat => Ok(read()),
             other => Err(other),
         }
     }
 
-    fn execution_model(&self, bv: &BitVec) -> Option<BVSolution> {
-        match self.model(bv) {
+    fn execution_model<T>(&self, read: impl FnOnce() -> T) -> Option<T> {
+        match self.with_model(read) {
             Ok(model) => Some(model),
             Err(SolverResult::Unsat) => self.record(Err(QueryError::Unsat)),
             Err(_) => self.record(Err(QueryError::Incomplete(Incomplete::Unknown))),
+        }
+    }
+
+    /// Read all bytes from a single consistent assignment without committing it.
+    pub(crate) fn read_bytes(&self, values: &[Value]) -> Option<Vec<u8>> {
+        let read = || {
+            values
+                .iter()
+                .map(|value| match value {
+                    Value::Concrete(n, _) => Some(*n as u8),
+                    Value::Symbolic(bits, _) => {
+                        let width = bits.get_width();
+                        if width > 64 {
+                            return self
+                                .record(Err(QueryError::Incomplete(Incomplete::Width(width))));
+                        }
+                        bits.get_a_solution().as_u64().map(|n| n as u8)
+                    }
+                })
+                .collect()
+        };
+        if values.iter().any(Value::is_symbolic) {
+            self.execution_model(read)?
+        } else {
+            read()
         }
     }
 
@@ -270,7 +299,7 @@ impl Solver {
                 bv.get_width(),
             ))));
         }
-        self.execution_model(bv)?.as_u64()
+        self.execution_model(|| bv.get_a_solution())?.as_u64()
     }
 
     pub fn evaluate(&self, bv: &BitVec) -> Option<Value> {
@@ -454,12 +483,16 @@ impl Solver {
     }
 
     pub fn solution(&self, bv: &BitVec) -> Option<String> {
-        Some(self.execution_model(bv)?.as_01x_str().replace('x', "0"))
+        Some(
+            self.execution_model(|| bv.get_a_solution())?
+                .as_01x_str()
+                .replace('x', "0"),
+        )
     }
 
     /// Big-endian bytes with zero padding in the most significant partial byte.
     pub fn solution_bytes(&self, bv: &BitVec) -> Option<Vec<u8>> {
-        let model = self.execution_model(bv)?;
+        let model = self.execution_model(|| bv.get_a_solution())?;
         model
             .as_01x_str()
             .as_bytes()

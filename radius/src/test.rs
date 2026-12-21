@@ -830,3 +830,32 @@ fn memory_detaches_only_pages_that_change() {
         &*state.memory.mem[&base]
     ));
 }
+
+#[test]
+fn byte_reads_share_one_assignment_without_constraining_it() {
+    use crate::{benchmark::SAT, solver::Solver, vc, Incomplete, QueryError, Value};
+    use std::time::Duration;
+    let solver = Solver::default();
+    let x = solver.bv("byte", 8);
+    let bytes = [
+        Value::Symbolic(x.clone(), 0),
+        vc(9),
+        Value::Symbolic(x.not(), 0),
+    ];
+    SAT.set(0);
+    let result = solver.read_bytes(&bytes).unwrap();
+    assert_eq!(result, [result[0], 9, !result[0]]);
+    assert_eq!(SAT.get(), 1);
+    assert!(solver.assertions.is_empty());
+    assert_eq!(solver.try_min(&x), Ok(0));
+    assert_eq!(solver.try_max(&x), Ok(255));
+    solver.set_timeout(Some(Duration::ZERO));
+    SAT.set(0);
+    assert_eq!(solver.read_bytes(&[vc(3)]), Some(vec![3]));
+    assert_eq!(SAT.get(), 0);
+    assert_eq!(solver.read_bytes(&bytes), None);
+    assert_eq!(
+        solver.failure(),
+        Some(QueryError::Incomplete(Incomplete::Unknown))
+    );
+}
