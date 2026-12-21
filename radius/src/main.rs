@@ -53,6 +53,7 @@ fn require_complete(state: &radius2::State, json: bool) {
     };
     let reason = match reason {
         radius2::Incomplete::Unknown => "solver_unknown",
+        radius2::Incomplete::UnsupportedEsil => "unsupported_esil",
         radius2::Incomplete::Limit => "enumeration_limit",
         radius2::Incomplete::Width(_) => "unsupported_width",
     };

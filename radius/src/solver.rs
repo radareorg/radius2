@@ -13,6 +13,7 @@ pub type BitVec = BV<Arc<Btor>>;
 /// Why a query could not deliver a complete result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Incomplete {
+    UnsupportedEsil,
     Unknown,
     Limit,
     Width(u32),

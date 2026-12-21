@@ -32,3 +32,6 @@ pub use crate::sims::{Sim, SimMethod};
 pub use crate::solver::{Enumeration, Incomplete, QueryError, SolverResult};
 pub use crate::state::{State, StateStatus};
 pub use crate::value::{vc, Value};
+
+#[cfg(test)]
+mod vector_tests;

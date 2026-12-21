@@ -1,6 +1,4 @@
-use crate::operations::{
-    do_operation, pop_concrete, pop_stack_value, pop_value, push_value, Operations, OPS,
-};
+use crate::operations::{do_operation, pop_concrete, pop_stack_value, pop_value, Operations, OPS};
 use crate::r2_api::{is_sbpf_arch, try_hex_decode, CallingConvention, Instruction, Syscall};
 use crate::value::{vc, Value};
 
@@ -118,7 +116,7 @@ impl Processor {
         let mut tokens: Vec<Word> = Vec::with_capacity(128);
         let split_esil = esil.split(',');
 
-        for s in split_esil {
+        for s in split_esil.filter(|s| !s.is_empty()) {
             if let Some(register) = self.get_register(state, s) {
                 tokens.push(register);
             } else if let Some(literal) = self.get_literal(s) {
@@ -426,8 +424,9 @@ impl Processor {
                     }
                 }
                 Word::Unknown(s) => {
-                    push_value(state, Value::Concrete(0, 0));
-                    println!("Unknown word: {}", s);
+                    eprintln!("radius2: unsupported ESIL operand or operator {s:?}");
+                    state.status = StateStatus::Incomplete(crate::Incomplete::UnsupportedEsil);
+                    return;
                 }
             }
         }
@@ -827,8 +826,10 @@ impl Processor {
     pub fn execute_instruction(&mut self, state: &mut State, pc_val: u64) {
         self.fetch_instruction(state, pc_val);
 
-        // the hash lookup is done twice, needs fixing
-        let instr = self.instructions.get(&pc_val).unwrap();
+        let Some(instr) = self.instructions.get(&pc_val) else {
+            state.status = StateStatus::Incomplete(crate::Incomplete::UnsupportedEsil);
+            return;
+        };
 
         if self.debug {
             self.print_instr(state, &instr.instruction);
