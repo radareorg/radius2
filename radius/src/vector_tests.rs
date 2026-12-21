@@ -110,3 +110,104 @@ fn wide_bounds_and_enumeration_distinguish_high_bits() {
         Err(crate::QueryError::Incomplete(Incomplete::Unknown))
     );
 }
+
+fn decoded(s: &mut crate::State, hex: &str) -> crate::r2_api::Instruction {
+    let output = s.r2api.cmd(&format!("aoj 1 @x:{hex}")).unwrap();
+    serde_json::from_str::<Vec<crate::r2_api::Instruction>>(&output)
+        .unwrap()
+        .remove(0)
+}
+
+fn execute(r: &Radius, s: &mut crate::State, hex: &str) {
+    let op = decoded(s, hex);
+    let words = r.processor.tokenize(s, &op.esil);
+    r.processor.execute(s, &op, &Default::default(), &words);
+    assert_eq!(s.incomplete_reason(), None, "{}", op.disasm);
+}
+
+#[test]
+fn decoded_x86_packed_integer_results_match_native_lanes() {
+    let mut r = Radius::new("../tests/hello");
+    let mut s = r.init_state();
+    for i in 0..8 {
+        s.registers
+            .set(&format!("zmm0[{i}]"), vc(0x80000000ffffffff));
+        s.registers
+            .set(&format!("zmm1[{i}]"), vc(0x0000000100000002));
+    }
+    execute(&r, &mut s, "660ffec1"); // paddd xmm0, xmm1
+    for i in 0..2 {
+        assert_eq!(
+            s.registers.get(&format!("xmm0[{i}]")).as_u64(),
+            Some(0x8000000100000001)
+        );
+    }
+    assert_eq!(
+        s.registers.get("zmm0[2]").as_u64(),
+        Some(0x80000000ffffffff)
+    );
+    execute(&r, &mut s, "c5fdefc1"); // vpxor ymm0, ymm0, ymm1
+    assert_eq!(
+        s.registers.get("ymm0[0]").as_u64(),
+        Some(0x8000000000000003)
+    );
+    assert_eq!(s.registers.get("zmm0[4]").as_u64(), Some(0));
+    s.registers.set("mm0", vc(23));
+    s.registers.set("mm1", vc(42));
+    execute(&r, &mut s, "0fefc1");
+    assert_eq!(s.registers.get("mm0").as_u64(), Some(23 ^ 42));
+}
+
+#[test]
+fn avx512_mask_selects_each_dword() {
+    let mut r = Radius::new("../tests/hello");
+    let mut s = r.init_state();
+    let mask = s.bv("lane_mask", 64);
+    s.registers
+        .set("k1", crate::Value::Symbolic(mask.clone(), 0));
+    for (hex, zero) in [("62f17d49fec1", false), ("62f17dc9fec1", true)] {
+        for i in 0..8 {
+            s.registers
+                .set(&format!("zmm0[{i}]"), vc(0xffffffffffffffff));
+            s.registers
+                .set(&format!("zmm1[{i}]"), vc(0x0000000300000002));
+        }
+        execute(&r, &mut s, hex);
+        for m in [0x5555, 0xaaaa] {
+            s.solver.push();
+            s.assert_bv(&mask._eq(&s.bvv(m, 64)));
+            let off = if zero { 0 } else { u32::MAX as u64 };
+            let expected = if m == 0x5555 {
+                (off << 32) | 1
+            } else {
+                (2 << 32) | off
+            };
+            for i in 0..8 {
+                assert_eq!(
+                    s.solver
+                        .eval_to_u64(&s.registers.get(&format!("zmm0[{i}]"))),
+                    Some(expected)
+                );
+            }
+            s.solver.pop();
+        }
+    }
+}
+
+#[test]
+fn neon_add_wraps_each_byte() {
+    let mut r = Radius::new("../tests/hello");
+    r.r2api.cmd("e asm.arch=arm;e asm.bits=64").unwrap();
+    r.r2api.info.bin.arch = "arm".into();
+    let mut s = r.init_state();
+    for suffix in ["l", "h"] {
+        s.registers
+            .set(&format!("v1{suffix}"), vc(0xfeff017f80fffeff));
+        s.registers
+            .set(&format!("v2{suffix}"), vc(0x0102ff0102010102));
+    }
+    execute(&r, &mut s, "2084224e");
+    for name in ["q0l", "q0h"] {
+        assert_eq!(s.registers.get(name).as_u64(), Some(0xff0100808200ff01));
+    }
+}
