@@ -455,8 +455,10 @@ fn resolve_stack_item(state: &mut State, item: StackItem, set_size: bool, sign_e
 
     if let Value::Symbolic(bits, taint) = &value {
         let width = bits.get_width();
-        if width <= SIZE as u32 && bits.is_const() {
-            return Value::Concrete(bits.as_u64().unwrap(), *taint);
+        if width <= SIZE as u32 {
+            if let Some(n) = bits.as_u64() {
+                return Value::Concrete(n, *taint);
+            }
         }
         if width < SIZE as u32 {
             let extra = SIZE as u32 - width;
@@ -843,10 +845,10 @@ pub fn do_operation(state: &mut State, operation: &Operations) {
 
             for _ in 0..num {
                 if let Some(StackItem::StackRegister(ind)) = state.stack.pop() {
-                    let reg = state.registers.indexes[ind].clone();
-                    let val = state.memory_read_value(&addr, reg.reg_info.size as usize / 8);
+                    let size = state.registers.indexes[ind].reg_info.size;
+                    let val = state.memory_read_value(&addr, size as usize / 8);
                     do_equal(state, StackItem::StackRegister(ind), val, false);
-                    addr = addr + vc(reg.reg_info.size);
+                    addr = addr + vc(size);
                 }
             }
         }
@@ -856,10 +858,10 @@ pub fn do_operation(state: &mut State, operation: &Operations) {
 
             for _ in 0..num {
                 if let Some(StackItem::StackRegister(ind)) = state.stack.pop() {
-                    let reg = state.registers.indexes[ind].clone();
+                    let size = state.registers.indexes[ind].reg_info.size;
                     let val = state.registers.get_value(ind);
-                    state.memory_write_value(&addr, &val, reg.reg_info.size as usize / 8);
-                    addr = addr + vc(reg.reg_info.size);
+                    state.memory_write_value(&addr, &val, size as usize / 8);
+                    addr = addr + vc(size);
                 }
             }
         }
@@ -870,9 +872,9 @@ pub fn do_operation(state: &mut State, operation: &Operations) {
             push_value(state, addr);
         }
         Operations::AddressRestore => {
-            let addr = state.esil.stored_address.as_ref().unwrap().to_owned();
-            push_value(state, addr);
-            state.esil.stored_address = None;
+            if let Some(addr) = state.esil.stored_address.take() {
+                push_value(state, addr);
+            }
         }
         Operations::PopCount => {
             let arg1 = pop_value(state, false, false);
@@ -1035,26 +1037,25 @@ pub fn do_operation(state: &mut State, operation: &Operations) {
             push_value(state, Value::Concrete(f64::to_bits(-arg1), t));
         }
         Operations::Swap => {
-            let arg1 = state.stack.pop().unwrap();
-            let arg2 = state.stack.pop().unwrap();
-            state.stack.push(arg1);
-            state.stack.push(arg2);
+            let len = state.stack.len();
+            if len >= 2 {
+                state.stack.swap(len - 1, len - 2);
+            }
         }
         // rotate the third element to the top: [x,y,z] -> [y,z,x]
         Operations::Rotate => {
             let len = state.stack.len();
             if len >= 3 {
-                let item = state.stack.remove(len - 3);
-                state.stack.push(item);
+                state.stack[len - 3..].rotate_left(1);
             }
         }
         Operations::Pop => {
             state.stack.pop();
         }
         Operations::Duplicate => {
-            let item = state.stack.pop().unwrap();
-            state.stack.push(item.clone());
-            state.stack.push(item);
+            if let Some(item) = state.stack.last().cloned() {
+                state.stack.push(item);
+            }
         }
         Operations::Number => {
             let value = pop_value(state, false, false);

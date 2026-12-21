@@ -80,9 +80,7 @@ impl Registers {
 
     pub fn new(r2api: &mut R2Api, btor: Solver, blank: bool) -> Self {
         let mut reg_info = r2api.get_registers().unwrap();
-        reg_info
-            .reg_info
-            .sort_by(|a, b| b.size.partial_cmp(&a.size).unwrap());
+        reg_info.reg_info.sort_by_key(|r| std::cmp::Reverse(r.size));
 
         let mut registers = Registers {
             solver: btor.clone(),
