@@ -96,7 +96,7 @@ fn baseline() {
             (42..106).collect::<Vec<_>>()
         );
     });
-    let mut solver = Solver::default();
+    let solver = Solver::default();
     measure("constants x10000", || {
         for i in 0..10000 {
             let value = black_box(i);
@@ -109,6 +109,12 @@ fn baseline() {
             assert_eq!(black_box(word.add(&vc(0))), word);
         }
     });
+    measure("query after constants x4", || {
+        for _ in 0..4 {
+            assert_eq!(solver.evaluate(&solver.bvv(7, 64)), Some(vc(7)));
+        }
+    });
+    let mut solver = Solver::default();
     let x = solver.bv("input", 16);
     solver.assert_bv(&x._eq(&solver.bvv(42, 16)));
     measure("arithmetic x128", || {
