@@ -557,6 +557,13 @@ fn wide_values_round_trip_in_both_byte_orders() {
     let mut expected = (1..=9).collect::<Vec<u8>>();
     for endian in [Endian::Big, Endian::Little] {
         state.memory.endian = endian;
+        let scalar = Value::Concrete(0x0102030405060708, 7);
+        let bytes = state.evaluate_bytes(&scalar).unwrap();
+        let unpacked: Vec<_> = bytes
+            .into_iter()
+            .map(|b| Value::Concrete(b.into(), 7))
+            .collect();
+        assert_eq!(state.memory.pack(&unpacked), scalar);
         assert_eq!(state.evaluate_bytes_bv(&wide).unwrap(), expected);
         let mut bytes = vec![Value::default(); 10];
         state.memory.unpack(&value, 9, &mut bytes);

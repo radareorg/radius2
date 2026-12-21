@@ -303,11 +303,9 @@ impl State {
     }
 
     pub fn do_hooked(&mut self, event: &Event, event_context: &EventContext) {
-        if !self.hooks.contains_key(event) {
-            return;
+        if let Some(hook) = self.hooks.get(event).cloned() {
+            hook(self, event_context);
         }
-        let hook = self.hooks.get(event).unwrap().clone();
-        hook(self, event_context)
     }
 
     /// Allocate a block of memory `length` bytes in size
@@ -709,8 +707,8 @@ impl State {
         for reg in &self.registers.indexes {
             if !inds.contains(&reg.value_index) {
                 inds.push(reg.value_index);
-                let rval = self.registers.values[reg.value_index].to_owned();
-                let Some(r) = self.solver.evalcon_to_u64(&rval) else {
+                let rval = &self.registers.values[reg.value_index];
+                let Some(r) = self.solver.evalcon_to_u64(rval) else {
                     return;
                 };
                 self.r2api.set_register_value(&reg.reg_info.name, r);
@@ -737,6 +735,7 @@ impl State {
     pub fn merge(&mut self, state: &mut State) {
         let state_asserts = &state.solver.assertions;
         let assertion = state.solver.and_all(state_asserts);
+        let merged = self.solver.and_all(&self.solver.assertions).or(&assertion);
         let asserted = Value::Symbolic(assertion, 0);
 
         // merge registers
@@ -816,11 +815,8 @@ impl State {
             }
         }
 
-        // merge solvers
-        let assertions = &self.solver.assertions;
-        let current = state.solver.and_all(assertions);
         self.solver.reset();
-        self.assert_bv(&current.or(&asserted.as_bv().unwrap()));
+        self.assert_bv(&merged);
     }
 
     /// Use the constraints from the provided state. This is
@@ -1218,11 +1214,17 @@ impl State {
 
     /// Evaluate bytes from value
     pub fn evaluate_bytes(&mut self, value: &Value) -> Option<Vec<u8>> {
-        self.evaluate_bytes_bv(value.as_bv().as_ref().unwrap())
+        match value {
+            Value::Symbolic(bits, _) => self.evaluate_bytes_bv(bits),
+            Value::Concrete(n, _) if self.memory.endian == Endian::Little => {
+                Some(n.to_le_bytes().to_vec())
+            }
+            Value::Concrete(n, _) => Some(n.to_be_bytes().to_vec()),
+        }
     }
 
     /// Evaluate string from value
     pub fn evaluate_string(&mut self, value: &Value) -> Option<String> {
-        self.evaluate_string_bv(value.as_bv().as_ref().unwrap())
+        String::from_utf8(self.evaluate_bytes(value)?).ok()
     }
 }

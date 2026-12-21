@@ -426,7 +426,7 @@ impl Memory {
                     break;
                 }
             }
-            if value.id(needle).as_u64().unwrap() == 1 {
+            if value.id(needle).as_u64() == Some(1) {
                 // this is weird but cuts searches on identical values
                 break;
             }
@@ -638,38 +638,42 @@ impl Memory {
         );
     }
 
-    // jesus this got huge
     /// Pack the bytes in `data` into a Value according to the endianness of the target
     pub fn pack(&self, data: &[Value]) -> Value {
-        let length = data.len();
-        let mut taint = 0;
-
-        let reversed: Vec<Value>;
-        let new_data = if self.endian == Endian::Big {
-            reversed = data.iter().rev().cloned().collect();
-            &reversed[..]
+        let symbolic = data.len() > 8 || data.iter().any(Value::is_symbolic);
+        if self.endian == Endian::Big {
+            self.pack_low_first(data.iter().rev(), symbolic)
         } else {
-            data
-        };
+            self.pack_low_first(data.iter(), symbolic)
+        }
+    }
 
-        // if length > 64 bits use sym to cheat
-        if length > 8 || new_data.iter().any(|x| x.is_symbolic()) {
-            let mut sym_val = self.solver.to_bv(&new_data[0], 8);
-            taint = new_data[0].get_taint();
-            for datum in &new_data[1..] {
-                sym_val = self.solver.to_bv(datum, 8).concat(&sym_val);
-                taint |= datum.get_taint();
+    fn pack_low_first<'a>(
+        &self,
+        mut bytes: impl Iterator<Item = &'a Value>,
+        symbolic: bool,
+    ) -> Value {
+        if symbolic {
+            let Some(first) = bytes.next() else {
+                return Value::default();
+            };
+            let mut word = self.solver.to_bv(first, 8);
+            let mut taint = first.get_taint();
+            for byte in bytes {
+                word = self.solver.to_bv(byte, 8).concat(&word);
+                taint |= byte.get_taint();
             }
-            Value::Symbolic(sym_val, taint)
+            Value::Symbolic(word, taint)
         } else {
-            let mut con_val: u64 = 0;
-            for (count, datum) in new_data.iter().enumerate() {
-                if let Value::Concrete(val, t) = datum {
-                    con_val |= (val & 0xff) << (8 * count);
+            let mut word = 0;
+            let mut taint = 0;
+            for (i, byte) in bytes.enumerate() {
+                if let Value::Concrete(val, t) = byte {
+                    word |= (val & 0xff) << (8 * i);
                     taint |= t;
                 }
             }
-            Value::Concrete(con_val, taint)
+            Value::Concrete(word, taint)
         }
     }
 
