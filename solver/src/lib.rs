@@ -137,22 +137,22 @@ impl Arena {
         self.or(a, b)
     }
 
-    fn solve(&self, roots: &[Lit], budget: &mut Budget) -> Result<Option<Vec<bool>>, Stop> {
+    fn solve(&self, roots: &[Lit], budget: &mut Budget) -> Result<Option<Vec<i8>>, Stop> {
         budget.check_time()?;
-        let mut active = vec![false; self.nodes.len()];
-        for &root in roots {
-            active[index(root)] = true;
-        }
+        // A gate only references earlier nodes. Later expressions cannot
+        // affect this check, even when other branches share the arena.
+        let size = roots.iter().map(|&r| index(r)).max().unwrap_or(1) + 1;
+        let mut active = vec![false; size];
+        active[1] = true;
+        let mut pending = roots.to_vec();
         let mut clauses: Vec<Clause> = Vec::new();
         let mut inputs = Vec::new();
-        // Each gate refers only to earlier nodes. Encode only reachable gates.
-        for i in (2..self.nodes.len()).rev() {
-            if i % 1024 == 0 {
-                budget.check_time()?;
-            }
-            if !active[i] {
+        while let Some(lit) = pending.pop() {
+            let i = index(lit);
+            if std::mem::replace(&mut active[i], true) {
                 continue;
             }
+            budget.check_time()?;
             let z = i as Lit;
             let (a, b) = match self.nodes[i] {
                 Gate::Input => {
@@ -168,30 +168,12 @@ impl Arena {
                     (a, b)
                 }
             };
-            active[index(a)] = true;
-            active[index(b)] = true;
+            pending.extend([a, b]);
         }
-        let Some(assignments) = sat::solve(self.nodes.len(), clauses, &inputs, roots, budget)?
-        else {
-            return Ok(None);
-        };
-        // Complete unconstrained inputs with zero and evaluate all terms so
-        // even unasserted expressions are consistent with this snapshot.
-        let mut values = vec![false, true];
-        for (i, gate) in self.nodes.iter().enumerate().skip(2) {
-            if i % 1024 == 0 {
-                budget.check_time()?;
-            }
-            let bit = |lit| values[index(lit)] ^ (lit < 0);
-            let value = match *gate {
-                Gate::Input => assignments[i] > 0,
-                Gate::And(a, b) => bit(a) && bit(b),
-                Gate::Xor(a, b) => bit(a) ^ bit(b),
-            };
-            values.push(value);
-        }
-        debug_assert!(roots.iter().all(|&r| values[index(r)] ^ (r < 0)));
-        Ok(Some(values))
+        // Prefer high bits of recently constructed inputs, independent
+        // of assertion order.
+        inputs.sort_unstable_by(|a, b| b.cmp(a));
+        sat::solve(size, clauses, &inputs, roots, budget)
     }
 }
 
@@ -287,39 +269,75 @@ impl BitVec {
 /// A satisfying assignment for the terms present at check time.
 pub struct Model {
     arena: Context,
-    values: Vec<bool>,
+    nodes: usize,
+    values: RefCell<Vec<i8>>,
 }
 
 impl std::fmt::Debug for Model {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Model")
-            .field("nodes", &self.values.len())
-            .finish()
+        f.debug_struct("Model").field("nodes", &self.nodes).finish()
     }
 }
 
 impl Model {
+    // Propagation assigned every reachable gate. Complete only requested
+    // unasserted dependencies, using zero for free inputs. An explicit stack
+    // keeps evaluation safe even for deeply nested expressions.
+    fn bit(&self, lit: Lit) -> bool {
+        let mut values = self.values.borrow_mut();
+        let id = index(lit);
+        if id >= values.len() {
+            values.resize(id + 1, 0);
+        }
+        if values[id] == 0 {
+            let arena = self.arena.borrow();
+            let mut pending = vec![id];
+            while let Some(&i) = pending.last() {
+                let gate = arena.nodes[i];
+                let bit = match gate {
+                    Gate::Input => false,
+                    Gate::And(a, b) | Gate::Xor(a, b) => {
+                        if values[index(a)] == 0 {
+                            pending.push(index(a));
+                            continue;
+                        }
+                        if values[index(b)] == 0 {
+                            pending.push(index(b));
+                            continue;
+                        }
+                        let x = values[index(a)] == a.signum() as i8;
+                        let y = values[index(b)] == b.signum() as i8;
+                        if matches!(gate, Gate::And(..)) {
+                            x && y
+                        } else {
+                            x ^ y
+                        }
+                    }
+                };
+                values[i] = if bit { 1 } else { -1 };
+                pending.pop();
+            }
+        }
+        values[id] == lit.signum() as i8
+    }
+
+    fn accepts(&self, term: &BitVec) -> bool {
+        Rc::ptr_eq(&self.arena, &term.arena) && term.bits.iter().all(|&b| index(b) < self.nodes)
+    }
+
     /// Returns None for a foreign term or a node created after the check.
     pub fn bits_le(&self, term: &BitVec) -> Option<Vec<bool>> {
-        if !Rc::ptr_eq(&self.arena, &term.arena) {
-            return None;
-        }
-        term.bits
-            .iter()
-            .map(|&lit| Some(*self.values.get(index(lit))? ^ (lit < 0)))
-            .collect()
+        self.accepts(term)
+            .then(|| term.bits.iter().map(|&b| self.bit(b)).collect())
     }
 
     pub fn u64(&self, term: &BitVec) -> Option<u64> {
-        if term.width() > 64 {
-            return None;
-        }
-        Some(
-            self.bits_le(term)?
+        (term.width() <= 64 && self.accepts(term)).then(|| {
+            term.bits
                 .iter()
                 .rev()
-                .fold(0, |v, &b| (v << 1) | u64::from(b)),
-        )
+                .fold(0, |v, &b| (v << 1) | u64::from(self.bit(b)))
+        })
     }
 }
 
@@ -430,7 +448,8 @@ impl Solver {
         match self.arena.borrow().solve(roots, &mut budget) {
             Ok(Some(values)) => Outcome::Sat(Model {
                 arena: self.arena.clone(),
-                values,
+                nodes: self.arena.borrow().nodes.len(),
+                values: RefCell::new(values),
             }),
             Ok(None) => Outcome::Unsat,
             Err(reason) => Outcome::Unknown(reason),

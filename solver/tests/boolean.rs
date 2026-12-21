@@ -111,3 +111,25 @@ fn rejects_mixed_contexts_and_invalid_sorts() -> Result<(), Error> {
     assert_eq!(solver.assert(&other), Err(Error::ForeignTerm));
     Ok(())
 }
+
+#[test]
+fn lazy_models_complete_deep_unasserted_terms_with_snapshot_inputs() -> Result<(), Error> {
+    let mut s = Solver::new();
+    let x = s.variable("x", 1)?;
+    s.assert(&x)?;
+    let free = s.variable("free", 32_768)?;
+    let mut parity = x.clone();
+    for i in 0..free.width() {
+        parity = parity.xor(&free.slice(i, i)?)?;
+    }
+    let Outcome::Sat(model) = s.check() else {
+        panic!()
+    };
+    let later = s.variable("later", 1)?;
+    s.assert(&free.slice(0, 0)?)?;
+    assert_eq!(model.u64(&parity), Some(1));
+    assert_eq!(model.u64(&parity.not()), Some(0));
+    assert_eq!(model.u64(&later), None);
+    assert_eq!(model.u64(&free.slice(0, 0)?), Some(0));
+    Ok(())
+}

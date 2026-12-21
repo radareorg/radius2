@@ -1,4 +1,4 @@
-use crate::{index, BitVec, Error, Outcome, Solver, Stop};
+use crate::{BitVec, Error, Outcome, Solver, Stop};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,7 +66,7 @@ impl Solver {
         for &bit in term.bits.iter().rev() {
             let preferred = if maximum { bit } else { -bit };
             roots.push(preferred);
-            if witness.values[index(bit)] ^ (bit < 0) == maximum {
+            if witness.bit(bit) == maximum {
                 continue;
             }
             match self.run(&roots) {

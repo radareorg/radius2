@@ -53,7 +53,8 @@ fn main() -> Result<(), Error> {
   except that a negative signed dividend divided by zero gives one.
 - `push` and `pop` scope assertions. Clones have independent assertion
   stacks and budgets, and share a single-threaded arena of immutable gates.
-  A model snapshots values at check time. Create terms before checking.
+  A model snapshots assignments at check time and evaluates unasserted
+  expressions on demand. Create terms before checking.
 - `unsigned_min` and `unsigned_max` return a witness for the optimum.
   `enumerate` returns distinct scalar values in unspecified order. Check
   `Completion` to distinguish exhaustion, truncation and interrupted search.
