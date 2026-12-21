@@ -1,5 +1,4 @@
 use boolector::BV;
-use clap::{App, Arg};
 use colored::*;
 use radius2::processor::Word;
 use radius2::r2_api::hex_encode;
@@ -18,19 +17,8 @@ use std::str;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+mod cli;
 mod smt;
-
-macro_rules! occurs {
-    ($m:expr, $s:expr) => {
-        $m.occurrences_of($s) > 0
-    };
-}
-
-macro_rules! collect {
-    ($m:expr, $s:expr) => {
-        $m.values_of($s).unwrap_or_default().collect::<Vec<_>>()
-    };
-}
 
 fn show(bytes: &[u8], quoted: bool) -> String {
     match (str::from_utf8(bytes), quoted) {
@@ -78,307 +66,33 @@ fn require_complete(state: &radius2::State, json: bool) {
     process::exit(3);
 }
 
-fn main() {
-    let matches = App::new("radius2")
-        .global_settings(&[clap::AppSettings::ColoredHelp])
-        .usage("radius2 [FLAGS] [OPTIONS] --path <path>\n    radius2 --solve < queries.smt2")
-        .version(env!("CARGO_PKG_VERSION"))
-        .author("Austin Emmitt (@alkalinesec) <alkali@alkalinesecurity.com>")
-        .about("A symbolic execution tool using r2 and boolector")
-        .arg(
-            Arg::with_name("solve")
-                .long("solve")
-                .conflicts_with("path")
-                .help("Solve QF_BV queries from stdin and print JSON results"),
-        )
-        .arg(
-            Arg::with_name("solver_timeout")
-                .long("solver-timeout-ms")
-                .value_name("MS")
-                .validator(|s| {
-                    s.parse::<u64>()
-                        .map(|_| ())
-                        .map_err(|_| "expected unsigned milliseconds".to_owned())
-                })
-                .help("Timeout per SAT check in milliseconds (0 returns unknown immediately)"),
-        )
-        .arg(
-            Arg::with_name("path")
-                .short("p")
-                .long("path")
-                .takes_value(true)
-                .required_unless("solve")
-                .help("Path to the target binary"),
-        )
-        .arg(
-            Arg::with_name("libs")
-                .short("L")
-                .long("libs")
-                .takes_value(true)
-                .multiple(true)
-                .help("Load libraries from path"),
-        )
-        .arg(
-            Arg::with_name("file")
-                .short("f")
-                .long("file")
-                .value_names(&["PATH", "SYMBOL"])
-                .multiple(true)
-                .help("Add a symbolic file"),
-        )
-        .arg(
-            Arg::with_name("json")
-                .short("j")
-                .long("json")
-                .help("Output JSON"),
-        )
-        .arg(
-            Arg::with_name("verbose")
-                .short("v")
-                .long("verbose")
-                .help("Show verbose / debugging output"),
-        )
-        .arg(
-            Arg::with_name("plugins")
-                .long("plugins")
-                .help("Load r2 plugins"),
-        )
-        .arg(
-            Arg::with_name("lazy")
-                .short("z")
-                .long("lazy")
-                .help("Evaluate symbolic PC values lazily"),
-        )
-        .arg(
-            Arg::with_name("crash")
-                .long("crash")
-                .help("Execution stops on invalid memory access"),
-        )
-        .arg(
-            Arg::with_name("noselfmodify")
-                .short("N")
-                .long("no-modify")
-                .help("Disallow self-modifying code (faster sometimes)"),
-        )
-        .arg(
-            Arg::with_name("nostrict")
-                .long("no-strict")
-                .help("Don't avoid invalid instructions and ESIL"),
-        )
-        .arg(
-            Arg::with_name("no_sims")
-                .long("no-sims")
-                .help("Do not simulate imports"),
-        )
-        .arg(
-            Arg::with_name("fuzz")
-                .short("F")
-                .long("fuzz")
-                .takes_value(true)
-                .help("Generate testcases and write to supplied dir"),
-        )
-        .arg(
-            Arg::with_name("max")
-                .long("max")
-                .takes_value(true)
-                .help("Maximum number of states to keep at a time"),
-        )
-        .arg(
-            Arg::with_name("profile")
-                .short("P")
-                .long("profile")
-                .help("Get performance and runtime information"),
-        )
-        .arg(
-            Arg::with_name("color")
-                .short("V")
-                .long("color")
-                .help("Use color output"),
-        )
-        .arg(
-            Arg::with_name("stdin")
-                .short("0")
-                .long("stdin")
-                .help("Use stdin for target program"),
-        )
-        .arg(
-            Arg::with_name("stdout")
-                .short("1")
-                .long("stdout")
-                .help("Show stdout output"),
-        )
-        .arg(
-            Arg::with_name("stderr")
-                .short("2")
-                .long("stderr")
-                .help("Show stderr output"),
-        )
-        .arg(
-            Arg::with_name("ghidra")
-                .short("G")
-                .long("ghidra")
-                .help("Use r2ghidra to translate pcode to ESIL"),
-        )
-        .arg(
-            Arg::with_name("address")
-                .short("a")
-                .long("address")
-                .takes_value(true)
-                .help("Address to begin execution at"),
-        )
-        .arg(
-            Arg::with_name("breakpoint")
-                .short("b")
-                .long("break")
-                .takes_value(true)
-                .multiple(true)
-                .help("Breakpoint at some target address"),
-        )
-        .arg(
-            Arg::with_name("break_strings")
-                .short("B")
-                .long("break-strings")
-                .takes_value(true)
-                .multiple(true)
-                .help("Breakpoint code xrefs to strings"),
-        )
-        .arg(
-            Arg::with_name("avoid")
-                .short("x")
-                .long("avoid")
-                .takes_value(true)
-                .multiple(true)
-                .help("Avoid addresses"),
-        )
-        .arg(
-            Arg::with_name("avoid_strings")
-                .short("X")
-                .long("avoid-strings")
-                .takes_value(true)
-                .multiple(true)
-                .help("Avoid code xrefs to strings"),
-        )
-        .arg(
-            Arg::with_name("merge")
-                .short("m")
-                .long("merge")
-                .takes_value(true)
-                .multiple(true)
-                .help("Set address as a mergepoint"),
-        )
-        .arg(
-            Arg::with_name("automerge")
-                .short("M")
-                .long("automerge")
-                .help("Automatically merge states"),
-        )
-        .arg(
-            Arg::with_name("merge_all")
-                .short("K")
-                .long("merge-all")
-                .help("Merge all finished states"),
-        )
-        .arg(
-            Arg::with_name("arg")
-                .short("A")
-                .long("arg")
-                .takes_value(true)
-                .multiple(true)
-                .help("Argument for the target program"),
-        )
-        .arg(
-            Arg::with_name("env")
-                .long("env")
-                .takes_value(true)
-                .multiple(true)
-                .help("Environment variable for the target program"),
-        )
-        .arg(
-            Arg::with_name("symbol")
-                .short("s")
-                .long("symbol")
-                .value_names(&["NAME", "BITS"])
-                .multiple(true)
-                .help("Create a symbolic value"),
-        )
-        .arg(
-            Arg::with_name("set")
-                .short("S")
-                .long("set")
-                .value_names(&["REG/ADDR", "VALUE", "BITS"])
-                .multiple(true)
-                .help("Set memory or register values"),
-        )
-        .arg(
-            Arg::with_name("constrain")
-                .short("c")
-                .long("constrain")
-                .value_names(&["SYMBOL", "EXPR"])
-                .multiple(true)
-                .help("Constrain symbol values with string or pattern"),
-        )
-        .arg(
-            Arg::with_name("constrain_after")
-                .short("C")
-                .long("constrain-after") // post-constrain
-                .value_names(&["SYMBOL", "EXPR"])
-                .multiple(true)
-                .help("Constrain symbol or file values after execution"),
-        )
-        .arg(
-            Arg::with_name("include")
-                .short("i")
-                .long("include")
-                .value_names(&["SYMBOL", "EXPR"])
-                .multiple(true)
-                .help("Assert symbol contains a string"),
-        )
-        .arg(
-            Arg::with_name("not_include")
-                .short("I")
-                .long("not-include")
-                .value_names(&["SYMBOL", "EXPR"])
-                .multiple(true)
-                .help("Assert symbol does not contain a string"),
-        )
-        .arg(
-            Arg::with_name("hook")
-                .short("H")
-                .long("hook")
-                .value_names(&["ADDR", "EXPR"])
-                .multiple(true)
-                .help("Hook the provided address with an ESIL expression"),
-        )
-        .arg(
-            Arg::with_name("r2_command")
-                .short("r")
-                .long("r2-cmd")
-                .value_names(&["CMD"])
-                .multiple(true)
-                .help("Run r2 command on launch"),
-        )
-        .arg(
-            Arg::with_name("evaluate")
-                .short("e")
-                .long("eval")
-                .value_names(&["ESIL"])
-                .multiple(true)
-                .help("Evaluate ESIL expression"),
-        )
-        .arg(
-            Arg::with_name("evaluate_after")
-                .short("E")
-                .long("eval-after")
-                .value_names(&["ESIL"])
-                .multiple(true)
-                .help("Evaluate ESIL expression after execution"),
-        )
-        .get_matches();
+fn usage_error(message: &str) -> ! {
+    eprintln!(
+        "error: {message}\n\n{}\n\nFor more information try --help",
+        cli::USAGE
+    );
+    process::exit(1)
+}
 
-    let timeout = matches
-        .value_of("solver_timeout")
-        .map(|s| Duration::from_millis(s.parse().unwrap()));
-    if matches.is_present("solve") {
+fn main() {
+    let args: Vec<_> = std::env::args_os()
+        .skip(1)
+        .map(|s| {
+            s.into_string()
+                .unwrap_or_else(|_| usage_error("arguments must be valid UTF-8"))
+        })
+        .collect();
+    let matches =
+        cli::Args::parse(args.iter().map(String::as_str)).unwrap_or_else(|err| usage_error(&err));
+    if matches.has("help") {
+        return cli::help();
+    }
+    if matches.has("version") {
+        println!("{}", cli::VERSION);
+        return;
+    }
+    let timeout = matches.timeout;
+    if matches.has("solve") {
         if let Err(message) = smt::run(timeout.unwrap_or(Duration::from_secs(10))) {
             eprintln!("radius2 --solve: {}", message);
             process::exit(2);
@@ -386,31 +100,31 @@ fn main() {
         return;
     }
 
-    let libpaths: Vec<&str> = collect!(matches, "libs");
+    let libpaths = matches.values("libs");
 
-    let debug = occurs!(matches, "verbose") || occurs!(matches, "color");
-    let no_sims = occurs!(matches, "no_sims");
-    let profile = occurs!(matches, "profile");
-    let fuzz = occurs!(matches, "fuzz");
+    let debug = matches.has("verbose") || matches.has("color");
+    let no_sims = matches.has("no-sims");
+    let profile = matches.has("profile");
+    let fuzz = matches.has("fuzz");
     let all_sims = !no_sims && libpaths.is_empty();
-    let do_json = occurs!(matches, "json");
+    let do_json = matches.has("json");
     let mut json_out = JsonOutput::default();
 
-    let plugins = occurs!(matches, "plugins")
-        || occurs!(matches, "ghidra")
+    let plugins = matches.has("plugins")
+        || matches.has("ghidra")
         || matches
-            .value_of("path")
+            .value("path")
             .unwrap_or_default()
             .starts_with("frida:"); // load plugins for r2frida
 
     let mut options = vec![
         RadiusOption::Debug(debug),
-        RadiusOption::Lazy(occurs!(matches, "lazy")),
-        RadiusOption::Strict(!occurs!(matches, "nostrict")),
-        RadiusOption::SelfModify(!occurs!(matches, "noselfmodify")),
-        RadiusOption::ColorOutput(occurs!(matches, "color")),
-        RadiusOption::Permissions(occurs!(matches, "crash")),
-        RadiusOption::AutoMerge(occurs!(matches, "automerge")),
+        RadiusOption::Lazy(matches.has("lazy")),
+        RadiusOption::Strict(!matches.has("no-strict")),
+        RadiusOption::SelfModify(!matches.has("no-modify")),
+        RadiusOption::ColorOutput(matches.has("color")),
+        RadiusOption::Permissions(matches.has("crash")),
+        RadiusOption::AutoMerge(matches.has("automerge")),
         RadiusOption::Sims(!no_sims),
         RadiusOption::SimAll(all_sims),
         RadiusOption::LoadLibs(!libpaths.is_empty()),
@@ -421,15 +135,15 @@ fn main() {
         options.push(RadiusOption::SolverTimeout(timeout));
     }
 
-    for lib in libpaths {
+    for &lib in libpaths {
         options.push(RadiusOption::LibPath(lib.to_owned()));
     }
 
     let threads: usize = 1;
     let start = Instant::now();
 
-    let path = matches.value_of("path").unwrap_or("-");
-    let dir = Path::new(matches.value_of("fuzz").unwrap_or("."));
+    let path = matches.value("path").unwrap_or("-");
+    let dir = Path::new(matches.value("fuzz").unwrap_or("."));
 
     // just a guardrail cuz the error otherwise is vv unclear
     if path != "-" && !path.contains(':') && fs::metadata(path).is_err() {
@@ -437,52 +151,50 @@ fn main() {
         process::exit(1);
     }
 
-    let mut radius = Radius::new_with_options(matches.value_of("path"), &options);
+    let mut radius = Radius::new_with_options(matches.value("path"), &options);
 
     if !dir.exists() {
         fs::create_dir(dir).unwrap();
     }
 
-    let max_states = matches
-        .value_of("max")
-        .unwrap_or("256")
-        .parse()
-        .unwrap_or(256);
+    let max_states = matches.value("max").unwrap_or("256").parse().unwrap_or(256);
 
     // translate pcode to ESIL
-    if occurs!(matches, "ghidra") {
+    if matches.has("ghidra") {
         radius.cmd("pdgp").unwrap_or_default();
     }
 
     // execute provided r2 commands
-    let cmds: Vec<&str> = collect!(matches, "r2_command");
-    for cmd in cmds {
-        if let (Ok(output), true) = (radius.cmd(cmd), occurs!(matches, "verbose")) {
+    for &cmd in matches.values("r2-cmd") {
+        if let (Ok(output), true) = (radius.cmd(cmd), matches.has("verbose")) {
             println!("{output}");
         }
     }
 
     // set breakpoints, avoids, and merges
-    let mut bps: Vec<u64> = collect!(matches, "breakpoint")
+    let mut bps: Vec<u64> = matches
+        .values("break")
         .iter()
         .map(|x| radius.get_address(x).unwrap())
         .collect();
-    let mut avoid: Vec<u64> = collect!(matches, "avoid")
+    let mut avoid: Vec<u64> = matches
+        .values("avoid")
         .iter()
         .map(|x| radius.get_address(x).unwrap())
         .collect();
-    let merges: Vec<u64> = collect!(matches, "merge")
+    let merges: Vec<u64> = matches
+        .values("merge")
         .iter()
         .map(|x| radius.get_address(x).unwrap())
         .collect();
 
     let mut analyzed = false;
     // get code references to strings and add them to the avoid list
-    if occurs!(matches, "avoid_strings") {
+    if matches.has("avoid-strings") {
         // need to analyze to get string refs
         radius.analyze(3);
         analyzed = true;
-        for string in collect!(matches, "avoid_strings") {
+        for &string in matches.values("avoid-strings") {
             for location in radius.r2api.search_strings(string).unwrap() {
                 avoid.extend(
                     radius
@@ -497,12 +209,12 @@ fn main() {
     }
 
     // get code references to strings and add them to the breakpoints
-    if occurs!(matches, "break_strings") {
+    if matches.has("break-strings") {
         // need to analyze to get string refs
         if !analyzed {
             radius.analyze(3);
         }
-        for string in collect!(matches, "break_strings") {
+        for &string in matches.values("break-strings") {
             for location in radius.r2api.search_strings(string).unwrap() {
                 bps.extend(
                     radius
@@ -526,7 +238,7 @@ fn main() {
         radius.mergepoint(merge);
     }
 
-    let mut state = if let Some(address) = matches.value_of("address") {
+    let mut state = if let Some(address) = matches.value("address") {
         let addr = radius.get_address(address).unwrap_or(0);
         if path.starts_with("frida:") {
             radius.frida_state(addr)
@@ -540,18 +252,14 @@ fn main() {
     };
 
     // collect the symbol declarations
-    let mut files: Vec<&str> = collect!(matches, "file");
+    let mut files = matches.values("file").to_vec();
     let mut symbol_names = vec![];
     let mut symbol_map = HashMap::new();
     let mut symbol_types = HashMap::new();
     let mut has_stdin = false;
 
-    let symbols: Vec<&str> = collect!(matches, "symbol");
-    for i in 0..matches.occurrences_of("symbol") as usize {
-        let sym_name = symbols[2 * i];
+    for &[sym_name, mut len] in matches.values("symbol").as_chunks::<2>().0 {
         symbol_names.push(sym_name);
-        let mut len = symbols[2 * i + 1];
-
         if len.ends_with('n') {
             len = &len[..len.len() - 1];
             symbol_types.insert(sym_name, "num");
@@ -571,12 +279,12 @@ fn main() {
         }
     }
 
-    let mut argvs: Vec<&str> = collect!(matches, "arg");
-    let envs: Vec<&str> = collect!(matches, "env");
+    let mut argvs = matches.values("arg").to_vec();
+    let envs = matches.values("env");
     let has_argv_env = !argvs.is_empty() || !envs.is_empty();
 
     // if theres no input, default argv[0] to first symbol
-    let default_args = !has_argv_env && files.is_empty() && !has_stdin && !symbols.is_empty();
+    let default_args = !has_argv_env && files.is_empty() && !has_stdin && !symbol_names.is_empty();
 
     if default_args || has_argv_env {
         if default_args {
@@ -587,7 +295,7 @@ fn main() {
         let mut argv = vec![];
         let mut envv = vec![];
 
-        for (t, args) in [argvs, envs].iter().enumerate() {
+        for (t, args) in [argvs.as_slice(), envs].iter().copied().enumerate() {
             for arg in args {
                 let value = if let Some(sym) = symbol_map.get(arg) {
                     Value::Symbolic(sym.clone(), 0)
@@ -616,36 +324,29 @@ fn main() {
     }
 
     // collect the symbol constraints
-    let cons: Vec<&str> = collect!(matches, "constrain");
-    for i in 0..matches.occurrences_of("constrain") as usize {
-        let bv = &symbol_map[cons[2 * i]];
-        let constraint = cons[2 * i + 1];
+    for &[name, constraint] in matches.values("constrain").as_chunks::<2>().0 {
+        let bv = &symbol_map[name];
         state.constrain_bytes_bv(bv, constraint.strip_prefix('@').unwrap_or(constraint));
     }
 
-    // collect the ESIL hooks
-    let hooks: Vec<&str> = collect!(matches, "hook");
-    for i in 0..matches.occurrences_of("hook") as usize {
-        if let Ok(addr) = radius.get_address(hooks[2 * i]) {
-            radius.esil_hook(addr, hooks[2 * i + 1]);
+    for &[address, expression] in matches.values("hook").as_chunks::<2>().0 {
+        if let Ok(addr) = radius.get_address(address) {
+            radius.esil_hook(addr, expression);
         }
     }
 
-    // collect the added files
-    for i in 0..files.len() / 2usize {
-        let file = files[2 * i];
-        let name = files[2 * i + 1];
+    for &[file, name] in files.as_chunks::<2>().0 {
         if let Some(sym) = symbol_map.get(name) {
             let length = symbol_map[name].get_width() as usize;
             let value = Value::Symbolic(sym.clone(), 0);
             let bytes = state.unpack(&value, length / 8);
-            if let Ok(fd) = files[2 * i].parse() {
+            if let Ok(fd) = file.parse() {
                 state.filesystem.fill(fd, &bytes);
             } else {
-                state.filesystem.add_file(files[2 * i], &bytes);
+                state.filesystem.add_file(file, &bytes);
             }
         } else {
-            let content = files[2 * i + 1];
+            let content = name;
             if let Ok(fd) = file.parse() {
                 state.fill_file_string(fd, content)
             } else {
@@ -661,13 +362,12 @@ fn main() {
     }
 
     // set provided address and register values
-    let sets: Vec<&str> = collect!(matches, "set");
-    for i in 0..matches.occurrences_of("set") as usize {
-        // easiest way to interpret the stuff is just to use
-        let ind = 3 * i;
-        let mut length: u32 = sets[ind + 2].parse().unwrap();
-
-        let raw = sets[ind + 1];
+    for &[target, raw, bits] in matches.values("set").as_chunks::<3>().0 {
+        let mut length: u32 = bits
+            .parse()
+            .ok()
+            .filter(|n| *n > 0)
+            .unwrap_or_else(|| usage_error("--set expects a positive bit width"));
         let reference = raw.strip_prefix('&');
         let is_ref = reference.is_some();
         let valstr = reference.unwrap_or(raw);
@@ -697,19 +397,18 @@ fn main() {
             length = state.memory.bits as u32;
         }
 
-        let lit = radius.processor.get_literal(sets[ind]);
+        let lit = radius.processor.get_literal(target);
         if let Some(Word::Literal(address)) = lit {
             state.memory_write_value(&address, &value, (length / 8) as usize);
         } else if let Some(Word::Register(index)) =
-            radius.processor.get_register(&mut state, sets[ind])
+            radius.processor.get_register(&mut state, target)
         {
             state.registers.set_value(index, value);
         }
     }
 
     // collect the ESIL strings to evaluate
-    let evals: Vec<&str> = collect!(matches, "evaluate");
-    for eval in evals {
+    for &eval in matches.values("eval") {
         radius.processor.parse_expression(&mut state, eval);
     }
 
@@ -721,7 +420,7 @@ fn main() {
 
     require_complete(&state, do_json);
     if !fuzz {
-        let result = if !occurs!(matches, "merge_all") {
+        let result = if !matches.has("merge-all") {
             radius.run(state, threads)
         } else {
             let mut states = radius.run_all(state);
@@ -754,11 +453,7 @@ fn main() {
 
         if let Some(mut end_state) = result {
             // collect the ESIL strings to evaluate after running
-            let constraints: Vec<&str> = collect!(matches, "constrain_after");
-            for i in 0..matches.occurrences_of("constrain_after") as usize {
-                let name = constraints[2 * i];
-                let con = constraints[2 * i + 1];
-
+            for &[name, con] in matches.values("constrain-after").as_chunks::<2>().0 {
                 let cons = con.strip_prefix('@').unwrap_or(con);
 
                 if symbol_map.contains_key(name) {
@@ -778,13 +473,8 @@ fn main() {
                 }
             }
 
-            for inc in &["include", "not_include"] {
-                let constraints: Vec<&str> = collect!(matches, inc);
-
-                for i in 0..matches.occurrences_of(inc) as usize {
-                    let name = constraints[2 * i];
-                    let con = constraints[2 * i + 1];
-
+            for inc in &["include", "not-include"] {
+                for &[name, con] in matches.values(inc).as_chunks::<2>().0 {
                     let index = if files.contains(&name) {
                         end_state.search_file(name, con)
                     } else if let Ok(fd) = name.parse::<usize>() {
@@ -802,8 +492,7 @@ fn main() {
             }
 
             // collect the ESIL strings to evaluate after running
-            let evals: Vec<&str> = collect!(matches, "evaluate_after");
-            for eval in evals {
+            for &eval in matches.values("eval-after") {
                 radius.processor.parse_expression(&mut end_state, eval);
             }
             require_complete(&end_state, do_json);
@@ -851,7 +540,7 @@ fn main() {
                 ("stdout", 1, Color::Blue, &mut json_out.stdout),
                 ("stderr", 2, Color::Red, &mut json_out.stderr),
             ] {
-                if occurs!(matches, name) {
+                if matches.has(name) {
                     let text = show(&end_state.dump_file_bytes(fd), false);
                     require_complete(&end_state, do_json);
                     if do_json {
