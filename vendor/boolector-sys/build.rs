@@ -13,7 +13,11 @@ fn main() {
 fn build_native() {
     println!("cargo:rustc-cfg=bundled_boolector");
     let mut build = cc::Build::new();
-    build.std("gnu99").opt_level(3).debug(false).warnings(false);
+    // Honor size-focused Cargo profiles, keeping the solver optimized in debug.
+    if !matches!(std::env::var("OPT_LEVEL").as_deref(), Ok("s" | "z")) {
+        build.opt_level(3);
+    }
+    build.std("gnu99").debug(false).warnings(false);
     for flag in [
         "NDEBUG",
         "NBTORLOG",

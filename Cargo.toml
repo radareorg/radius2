@@ -20,3 +20,9 @@ members = [
 [profile.release]
 lto = true
 opt-level=3
+
+# Keep the standard release build tuned for throughput.
+[profile.compact]
+inherits = "release"
+opt-level = "s"
+strip = "symbols"
