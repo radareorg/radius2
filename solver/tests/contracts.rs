@@ -125,3 +125,28 @@ fn mixed_symbolic_predicates_match_all_small_input_pairs() -> Result<(), Error> 
     }
     Ok(())
 }
+
+#[test]
+fn conflict_backjumps_over_unrelated_decisions() -> Result<(), Error> {
+    let mut s = Solver::new();
+    let a = s.variable("a", 1)?;
+    let b = s.variable("b", 1)?;
+    let free = s.variable("free", 24)?;
+    let x = s.variable("x", 1)?;
+    // The branch x=0 requires all four incompatible clauses over a and b.
+    // Reversing unrelated choices one by one would exhaust this budget.
+    for left in [&a, &a.not()] {
+        for right in [&b, &b.not()] {
+            s.assert(&x.or(&left.or(right)?)?)?;
+        }
+    }
+    s.assert(&free.eq(&s.constant(0, 24)?)?.not())?;
+    s.decision_limit = Some(60);
+    let Outcome::Sat(model) = s.check() else {
+        panic!()
+    };
+    assert_eq!(model.u64(&x), Some(1));
+    assert_ne!(model.u64(&free), Some(0));
+    assert!(matches!(s.check_assuming(&[x.not()])?, Outcome::Unsat));
+    Ok(())
+}

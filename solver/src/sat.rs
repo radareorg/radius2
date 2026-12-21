@@ -1,9 +1,10 @@
-//! Iterative DPLL with unit propagation. Literal 1 is always true.
-//! Binary clauses use -1 for the unused slot.
+//! Conflict-driven clause learning with two watched literals per clause.
+//! Literal 1 is always true. Binary input clauses use -1 for padding.
 use crate::{Budget, Stop};
 
 pub(crate) type Lit = i32;
 pub(crate) type Clause = [Lit; 3];
+const NO_REASON: usize = usize::MAX;
 
 pub(crate) fn index(lit: Lit) -> usize {
     lit.unsigned_abs() as usize
@@ -13,68 +14,208 @@ fn slot(lit: Lit) -> usize {
     2 * index(lit) + usize::from(lit < 0)
 }
 
+#[derive(Default)]
 struct Search {
-    // 0 is undecided. Otherwise the sign gives the assignment.
     values: Vec<i8>,
+    levels: Vec<usize>,
+    reasons: Vec<usize>,
     trail: Vec<Lit>,
     pending: usize,
-    first_slot: usize,
-    offsets: Vec<usize>,
-    occurrences: Vec<usize>,
-    clauses: Vec<Clause>,
+    // Trail and input cursor at each decision.
+    choices: Vec<(usize, usize)>,
+    // Zero-terminated clauses. Reasons and watch lists store start offsets.
+    clauses: Vec<Lit>,
+    watches: Vec<Vec<usize>>,
+    units: Vec<Lit>,
+    seen: Vec<bool>,
+    learned: Vec<Lit>,
 }
 
 impl Search {
-    fn assign(&mut self, lit: Lit) -> bool {
-        let value = &mut self.values[index(lit)];
+    fn grow(&mut self, size: usize) {
+        self.values.resize(size, 0);
+        self.values[1] = 1;
+        self.levels.resize(size, 0);
+        self.reasons.resize(size, NO_REASON);
+        self.seen.resize(size, false);
+        self.watches.resize_with(2 * size, Vec::new);
+    }
+
+    fn attach(&mut self, start: usize) {
+        let a = self.clauses[start];
+        let b = self.clauses[start + 1];
+        if b == 0 {
+            self.units.push(a);
+        } else {
+            self.watches[slot(a)].push(start);
+            self.watches[slot(b)].push(start);
+        }
+    }
+
+    fn add(&mut self, [a, b, c]: Clause) {
+        let start = self.clauses.len();
+        self.clauses.extend([a, b]);
+        if c != -1 {
+            self.clauses.push(c);
+        }
+        self.clauses.push(0);
+        self.attach(start);
+    }
+
+    fn assign(&mut self, lit: Lit, reason: usize) -> bool {
+        let i = index(lit);
         let sign = lit.signum() as i8;
-        if *value == 0 {
-            *value = sign;
+        if self.values[i] == 0 {
+            self.values[i] = sign;
+            self.levels[i] = self.choices.len();
+            self.reasons[i] = reason;
             self.trail.push(lit);
         }
-        *value == sign
+        self.values[i] == sign
     }
 
     fn undo(&mut self, checkpoint: usize) {
         for lit in self.trail.drain(checkpoint..) {
             self.values[index(lit)] = 0;
         }
-        // Every decision follows a completed propagation pass.
         self.pending = checkpoint;
     }
 
-    fn propagate(&mut self, budget: &Budget) -> Result<bool, Stop> {
+    fn propagate(&mut self, budget: &Budget) -> Result<Option<usize>, Stop> {
         while self.pending < self.trail.len() {
             budget.check_time()?;
-            let affected = slot(-self.trail[self.pending]) - self.first_slot;
+            let false_lit = -self.trail[self.pending];
+            let watched = slot(false_lit);
             self.pending += 1;
-            'clauses: for i in self.offsets[affected]..self.offsets[affected + 1] {
-                let clause = self.clauses[self.occurrences[i]];
-                let mut unit = 0;
-                for lit in clause {
-                    let value = self.values[index(lit)];
-                    if value == lit.signum() as i8 {
-                        continue 'clauses;
-                    }
-                    if value == 0 {
-                        if unit != 0 {
-                            // Two distinct unassigned literals leave a choice.
-                            continue 'clauses;
+            let mut i = 0;
+            while i < self.watches[watched].len() {
+                let start = self.watches[watched][i];
+                if self.clauses[start] == false_lit {
+                    self.clauses.swap(start, start + 1);
+                }
+                let other = self.clauses[start];
+                if self.values[index(other)] != other.signum() as i8 {
+                    let mut k = start + 2;
+                    while self.clauses[k] != 0 {
+                        let lit = self.clauses[k];
+                        if self.values[index(lit)] != -lit.signum() as i8 {
+                            break;
                         }
-                        unit = lit;
+                        k += 1;
+                    }
+                    if self.clauses[k] != 0 {
+                        self.watches[watched].swap_remove(i);
+                        self.watches[slot(self.clauses[k])].push(start);
+                        self.clauses.swap(start + 1, k);
+                        continue;
+                    }
+                    if !self.assign(other, start) {
+                        return Ok(Some(start));
                     }
                 }
-                if unit == 0 || !self.assign(unit) {
-                    return Ok(false);
-                }
+                i += 1;
             }
         }
-        Ok(true)
+        Ok(None)
+    }
+
+    // Resolve the most recent implied literals until exactly one current
+    // level literal remains (first UIP). Keep even level-zero antecedents:
+    // assertions and temporary assumptions may disappear on the next check.
+    fn analyze(&mut self, mut reason: usize) -> usize {
+        self.learned.clear();
+        self.learned.push(0);
+        let mut open = 0;
+        let mut cursor = self.trail.len();
+        let mut pivot = 0;
+        let mut target = 0;
+        loop {
+            for &lit in self.clauses[reason..].iter().take_while(|&&l| l != 0) {
+                let i = index(lit);
+                if i == pivot || self.seen[i] {
+                    continue;
+                }
+                self.seen[i] = true;
+                if self.levels[i] == self.choices.len() {
+                    open += 1;
+                } else {
+                    self.learned.push(lit);
+                    // Watch the highest remaining level after the UIP.
+                    if self.levels[i] > target {
+                        target = self.levels[i];
+                        let last = self.learned.len() - 1;
+                        self.learned.swap(1, last);
+                    }
+                }
+            }
+            loop {
+                cursor -= 1;
+                pivot = index(self.trail[cursor]);
+                if self.seen[pivot] {
+                    break;
+                }
+            }
+            self.seen[pivot] = false;
+            open -= 1;
+            if open == 0 {
+                self.learned[0] = -self.trail[cursor];
+                break;
+            }
+            reason = self.reasons[pivot];
+            debug_assert_ne!(reason, NO_REASON);
+        }
+        for &lit in &self.learned[1..] {
+            self.seen[index(lit)] = false;
+        }
+        target
+    }
+
+    fn check(&mut self, inputs: &[Lit], roots: &[Lit], budget: &mut Budget) -> Result<bool, Stop> {
+        self.undo(0);
+        self.choices.clear();
+        for i in 0..self.units.len() {
+            if !self.assign(self.units[i], NO_REASON) {
+                return Ok(false);
+            }
+        }
+        for &root in roots {
+            if !self.assign(root, NO_REASON) {
+                return Ok(false);
+            }
+        }
+        let mut next = 0;
+        loop {
+            if let Some(conflict) = self.propagate(budget)? {
+                if self.choices.is_empty() {
+                    return Ok(false);
+                }
+                let target = self.analyze(conflict);
+                let (checkpoint, input) = self.choices[target];
+                self.choices.truncate(target);
+                self.undo(checkpoint);
+                next = input;
+                let start = self.clauses.len();
+                self.clauses.extend_from_slice(&self.learned);
+                self.clauses.push(0);
+                self.attach(start);
+                let assigned = self.assign(self.learned[0], start);
+                debug_assert!(assigned);
+                continue;
+            }
+            while next < inputs.len() && self.values[index(inputs[next])] != 0 {
+                next += 1;
+            }
+            if next == inputs.len() {
+                return Ok(true);
+            }
+            budget.decide()?;
+            self.choices.push((self.trail.len(), next));
+            self.assign(-inputs[next], NO_REASON);
+            next += 1;
+        }
     }
 }
 
-/// Branch only on reachable primary inputs. Once all are assigned, unit
-/// propagation determines every gate output in topological order.
 pub(crate) fn solve(
     size: usize,
     clauses: Vec<Clause>,
@@ -82,81 +223,15 @@ pub(crate) fn solve(
     roots: &[Lit],
     budget: &mut Budget,
 ) -> Result<Option<Vec<i8>>, Stop> {
-    // Store all occurrence lists contiguously. Count each literal, then
-    // fill its range backwards so the end offsets become start offsets.
-    // Every reachable gate follows its inputs. Omit the entire unused
-    // prefix, including the constant whose value is fixed below.
-    let first_slot = inputs
-        .iter()
-        .map(|&lit| slot(lit))
-        .min()
-        .unwrap_or(2 * size);
-    let mut offsets = vec![0usize; 2 * size + 1 - first_slot];
-    for (i, clause) in clauses.iter().enumerate() {
+    let mut search = Search::default();
+    search.grow(size);
+    for (i, clause) in clauses.into_iter().enumerate() {
         if i % 1024 == 0 {
             budget.check_time()?;
         }
-        for &lit in clause {
-            if lit != -1 {
-                offsets[slot(lit) - first_slot] += 1;
-            }
-        }
+        search.add(clause);
     }
-    let mut total = 0;
-    for end in &mut offsets {
-        total += *end;
-        *end = total;
-    }
-    let mut occurrences = vec![0; total];
-    for (i, clause) in clauses.iter().enumerate().rev() {
-        if i % 1024 == 0 {
-            budget.check_time()?;
-        }
-        for &lit in clause {
-            if lit != -1 {
-                let start = &mut offsets[slot(lit) - first_slot];
-                *start -= 1;
-                occurrences[*start] = i;
-            }
-        }
-    }
-    let mut search = Search {
-        values: vec![0; size],
-        trail: vec![],
-        pending: 0,
-        first_slot,
-        offsets,
-        occurrences,
-        clauses,
-    };
-    // Constants are folded during gate construction. Only padding uses -1.
-    search.values[1] = 1;
-    for &root in roots {
-        if !search.assign(root) {
-            return Ok(None);
-        }
-    }
-    let mut choices = Vec::new();
-    let mut next = 0;
-    loop {
-        if !search.propagate(budget)? {
-            let Some((checkpoint, input)) = choices.pop() else {
-                return Ok(None);
-            };
-            search.undo(checkpoint);
-            search.assign(inputs[input]);
-            next = input + 1;
-            continue;
-        }
-        while next < inputs.len() && search.values[index(inputs[next])] != 0 {
-            next += 1;
-        }
-        if next == inputs.len() {
-            return Ok(Some(search.values));
-        }
-        budget.decide()?;
-        choices.push((search.trail.len(), next));
-        search.assign(-inputs[next]);
-        next += 1;
-    }
+    Ok(search
+        .check(inputs, roots, budget)?
+        .then_some(search.values))
 }

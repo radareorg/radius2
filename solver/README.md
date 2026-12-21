@@ -70,12 +70,13 @@ fn main() -> Result<(), Error> {
 
 The solver lowers words into shared AND and XOR gates with complemented
 edges, simplifies constants and reuses identical gates. Each check encodes
-the reachable gates as clauses, then runs iterative DPLL with unit
-propagation and chronological backtracking. Unassigned inputs default to
+the reachable gates as clauses, then runs conflict-driven clause
+learning (CDCL) with two watched literals, first-UIP conflict analysis and
+non-chronological backtracking. Unassigned inputs default to
 zero when completing a satisfying model.
 
 Use this for small constraints and testing. SAT search can grow exponentially.
-There is no clause learning or reuse of search state between checks.
+Checks currently start with a fresh clause database.
 Multiplication and division can build quadratic-size circuits. The arena
 retains terms until the last solver, term and model in its family are dropped.
 Use fresh solver families for unrelated batches and bound widths before
