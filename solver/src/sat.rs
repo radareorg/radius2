@@ -18,6 +18,7 @@ struct Search {
     values: Vec<i8>,
     trail: Vec<Lit>,
     pending: usize,
+    first_slot: usize,
     offsets: Vec<usize>,
     occurrences: Vec<usize>,
     clauses: Vec<Clause>,
@@ -45,7 +46,7 @@ impl Search {
     fn propagate(&mut self, budget: &Budget) -> Result<bool, Stop> {
         while self.pending < self.trail.len() {
             budget.check_time()?;
-            let affected = slot(-self.trail[self.pending]);
+            let affected = slot(-self.trail[self.pending]) - self.first_slot;
             self.pending += 1;
             'clauses: for i in self.offsets[affected]..self.offsets[affected + 1] {
                 let clause = self.clauses[self.occurrences[i]];
@@ -83,14 +84,21 @@ pub(crate) fn solve(
 ) -> Result<Option<Vec<i8>>, Stop> {
     // Store all occurrence lists contiguously. Count each literal, then
     // fill its range backwards so the end offsets become start offsets.
-    let mut offsets = vec![0usize; 2 * size + 1];
+    // Every reachable gate follows its inputs. Omit the entire unused
+    // prefix, including the constant whose value is fixed below.
+    let first_slot = inputs
+        .iter()
+        .map(|&lit| slot(lit))
+        .min()
+        .unwrap_or(2 * size);
+    let mut offsets = vec![0usize; 2 * size + 1 - first_slot];
     for (i, clause) in clauses.iter().enumerate() {
         if i % 1024 == 0 {
             budget.check_time()?;
         }
         for &lit in clause {
             if lit != -1 {
-                offsets[slot(lit)] += 1;
+                offsets[slot(lit) - first_slot] += 1;
             }
         }
     }
@@ -106,7 +114,7 @@ pub(crate) fn solve(
         }
         for &lit in clause {
             if lit != -1 {
-                let start = &mut offsets[slot(lit)];
+                let start = &mut offsets[slot(lit) - first_slot];
                 *start -= 1;
                 occurrences[*start] = i;
             }
@@ -116,11 +124,13 @@ pub(crate) fn solve(
         values: vec![0; size],
         trail: vec![],
         pending: 0,
+        first_slot,
         offsets,
         occurrences,
         clauses,
     };
-    search.assign(1);
+    // Constants are folded during gate construction. Only padding uses -1.
+    search.values[1] = 1;
     for &root in roots {
         if !search.assign(root) {
             return Ok(None);
