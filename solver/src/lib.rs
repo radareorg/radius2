@@ -1,7 +1,5 @@
 #![forbid(unsafe_code)]
-//! A standalone bit-vector solver. Predicates are one-bit vectors.
-//! Terms belong to one solver family. Clones share immutable gates but have
-//! independent assertions, scopes and budgets.
+#![doc = include_str!("../README.md")]
 
 mod query;
 pub use query::{Completion, Enumeration};
