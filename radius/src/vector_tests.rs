@@ -64,3 +64,20 @@ fn indexed_vector_operands_and_avx_upper_clears() {
     r.processor.parse_expression(&mut s, "1,xmm0[2],=");
     assert_eq!(s.incomplete_reason(), Some(Incomplete::UnsupportedEsil));
 }
+
+#[test]
+fn wide_register_io_round_trip() {
+    let mut r = Radius::new("../tests/hello");
+    let input = "f0123456789abcde".repeat(8);
+    r.r2api.cmd(&format!("aer zmm0=0x{input}")).unwrap();
+    let mut s = r.init_state();
+    let z = s.registers.get("zmm0").as_bv().unwrap();
+    assert_eq!(s.solver.hex_solution(&z), Some(input.clone()));
+    let high = s.bv("lane", 64);
+    s.assert_bv(&high._eq(&s.bvv(0xffeeddcc, 64)));
+    s.registers.set("zmm0[7]", crate::Value::Symbolic(high, 0));
+    s.apply();
+    assert_eq!(s.incomplete_reason(), None);
+    let read = r.r2api.cmd("aer zmm0").unwrap();
+    assert_eq!(read.trim(), format!("0x00000000ffeeddcc{}", &input[16..]));
+}

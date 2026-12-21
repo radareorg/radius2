@@ -1,4 +1,3 @@
-use boolector::BV;
 use colored::*;
 use radius2::processor::Word;
 use radius2::r2_api::hex_encode;
@@ -54,6 +53,7 @@ fn require_complete(state: &radius2::State, json: bool) {
     let reason = match reason {
         radius2::Incomplete::Unknown => "solver_unknown",
         radius2::Incomplete::UnsupportedEsil => "unsupported_esil",
+        radius2::Incomplete::RegisterIo => "register_io",
         radius2::Incomplete::Limit => "enumeration_limit",
         radius2::Incomplete::Width(_) => "unsupported_width",
     };
@@ -393,19 +393,10 @@ fn run(matches: &cli::Args<'_>) -> Result<(), Box<dyn std::error::Error>> {
             state.solver.to_sym(&Value::Symbolic(bv.clone(), 0), length)
         } else {
             let bytes = valstr.as_bytes();
-            let Some(first) = bytes.first() else {
-                return Err("--set expects a nonempty value".into());
-            };
-            let needed = bytes.len() * 8 - first.leading_zeros() as usize;
-            if needed > length as usize {
-                return Err(format!("--set value does not fit {length} bits").into());
-            }
-            let bv = BV::from_hex_str(
-                state.solver.btor.clone(),
-                hex_encode(bytes).as_str(),
-                length,
-            );
-
+            let bv = state
+                .solver
+                .bv_hex(&hex_encode(bytes), length)
+                .ok_or_else(|| format!("--set value does not fit {length} bits"))?;
             Value::Symbolic(bv, 0)
         };
 

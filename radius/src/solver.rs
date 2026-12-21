@@ -14,6 +14,7 @@ pub type BitVec = BV<Arc<Btor>>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Incomplete {
     UnsupportedEsil,
+    RegisterIo,
     Unknown,
     Limit,
     Width(u32),
@@ -142,6 +143,31 @@ impl Solver {
     #[inline]
     pub fn bvv(&self, v: u64, n: u32) -> BitVec {
         BV::from_u64(self.btor.clone(), v, n)
+    }
+
+    /// Validate before calling the native constructor, which aborts on overflow.
+    pub fn bv_hex(&self, hex: &str, width: u32) -> Option<BitVec> {
+        let digits = hex.strip_prefix("0x").unwrap_or(hex);
+        if width == 0 || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let digits = digits.trim_start_matches('0');
+        if digits.is_empty() {
+            return Some(self.bvv(0, width));
+        }
+        let first = digits.chars().next()?.to_digit(16)?;
+        let bits = (digits.len() - 1) * 4 + (32 - first.leading_zeros()) as usize;
+        (bits <= width as usize).then(|| BV::from_hex_str(self.btor.clone(), digits, width))
+    }
+
+    /// Pin a full-width model before subsequent register or memory queries.
+    pub fn evalcon_bytes(&mut self, bits: &BitVec) -> Option<Vec<u8>> {
+        let bytes = self.solution_bytes(bits)?;
+        if !bits.is_const() {
+            let value = self.bv_hex(&crate::r2_api::hex_encode(&bytes), bits.get_width())?;
+            self.assertions.push(bits._eq(&value));
+        }
+        Some(bytes)
     }
 
     pub fn translate(&self, bv: &BitVec) -> Option<BitVec> {
@@ -471,8 +497,11 @@ impl Solver {
     /// Big-endian bytes with zero padding in the most significant partial byte.
     pub fn solution_bytes(&self, bv: &BitVec) -> Option<Vec<u8>> {
         let model = self.execution_model(|| bv.get_a_solution())?;
-        model
-            .as_01x_str()
+        Self::bytes_from_bits(model.as_01x_str())
+    }
+
+    pub(crate) fn bytes_from_bits(pattern: &str) -> Option<Vec<u8>> {
+        pattern
             .as_bytes()
             .rchunks(8)
             .rev()
@@ -487,13 +516,7 @@ impl Solver {
     }
 
     pub fn hex_solution(&self, bv: &BitVec) -> Option<String> {
-        use std::fmt::Write;
-        let bytes = self.solution_bytes(bv)?;
-        let mut hex = String::with_capacity(bytes.len() * 2);
-        for byte in bytes {
-            write!(hex, "{byte:02x}").ok()?;
-        }
-        Some(hex)
+        Some(crate::r2_api::hex_encode(&self.solution_bytes(bv)?))
     }
 
     pub fn and_all(&self, bvs: &[BitVec]) -> BitVec {

@@ -189,7 +189,12 @@ impl State {
         };
 
         let solver = Solver::new(eval_max);
-        let registers = Registers::new(r2api, solver.clone(), blank);
+        let (registers, read_failed) = Registers::load(r2api, solver.clone(), blank);
+        let status = if read_failed {
+            StateStatus::Incomplete(Incomplete::RegisterIo)
+        } else {
+            StateStatus::Active
+        };
         let memory = Memory::new(r2api, solver.clone(), blank);
 
         State {
@@ -204,7 +209,7 @@ impl State {
             registers,
             memory,
             filesystem: SimFilesytem::new(),
-            status: StateStatus::Active,
+            status,
             context: HashMap::new(),
             taints: HashMap::new(),
             hooks: HashMap::new(),
@@ -703,15 +708,38 @@ impl State {
     /// in the states memory back to the memory in r2 as well as the register
     /// values, evaluating any symbolic expressions.
     pub fn apply(&mut self) {
-        let mut inds = Vec::with_capacity(256);
+        if self.sync_failure() {
+            return;
+        }
+        let mut written = vec![false; self.registers.values.len()];
         for reg in &self.registers.indexes {
-            if !inds.contains(&reg.value_index) {
-                inds.push(reg.value_index);
-                let rval = &self.registers.values[reg.value_index];
-                let Some(r) = self.solver.evalcon_to_u64(rval) else {
-                    return;
-                };
-                self.r2api.set_register_value(&reg.reg_info.name, r);
+            if std::mem::replace(&mut written[reg.value_index], true)
+                || reg.reg_info.offset == u64::MAX
+            {
+                continue;
+            }
+            let value = &self.registers.values[reg.value_index];
+            let number = match value {
+                Value::Concrete(n, _) => format!("{n:#x}"),
+                Value::Symbolic(bits, _) => {
+                    let bytes = match bits.as_binary_str() {
+                        Some(pattern) => Solver::bytes_from_bits(&pattern),
+                        None => self.solver.evalcon_bytes(bits),
+                    };
+                    let Some(bytes) = bytes else {
+                        self.sync_failure();
+                        return;
+                    };
+                    format!("0x{}", crate::r2_api::hex_encode(&bytes))
+                }
+            };
+            if self
+                .r2api
+                .cmd(&format!("aer {}={number}", reg.reg_info.name))
+                .is_err()
+            {
+                self.status = StateStatus::Incomplete(Incomplete::RegisterIo);
+                return;
             }
         }
 

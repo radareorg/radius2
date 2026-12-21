@@ -78,6 +78,11 @@ impl Registers {
     }
 
     pub fn new(r2api: &mut R2Api, btor: Solver, blank: bool) -> Self {
+        Self::load(r2api, btor, blank).0
+    }
+
+    pub(crate) fn load(r2api: &mut R2Api, btor: Solver, blank: bool) -> (Self, bool) {
+        let mut read_failed = false;
         let mut reg_info = r2api.get_registers().unwrap();
         reg_info.reg_info.sort_by_key(|r| std::cmp::Reverse(r.size));
 
@@ -122,11 +127,18 @@ impl Registers {
 
             if !in_bounds {
                 let val = if !blank {
-                    let v = r2api.get_register_value(&reg.name).unwrap_or_default();
                     if reg.size <= 64 {
-                        vc(v)
+                        vc(r2api.get_register_value(&reg.name).unwrap_or_default())
                     } else {
-                        Value::Symbolic(btor.bvv(v, reg.size as u32), 0)
+                        let bits = r2api
+                            .cmd(&format!("aer {}", reg.name))
+                            .ok()
+                            .and_then(|hex| btor.bv_hex(hex.trim(), reg.size as u32));
+                        let bits = bits.unwrap_or_else(|| {
+                            read_failed = true;
+                            btor.bvv(0, reg.size as u32)
+                        });
+                        Value::Symbolic(bits, 0)
                     }
                 } else {
                     let sym_name = format!("reg_{}", reg.name);
@@ -183,7 +195,7 @@ impl Registers {
             );
         }
 
-        registers
+        (registers, read_failed)
     }
 
     // Indexed ESIL operands are 64-bit views, not independent registers.
