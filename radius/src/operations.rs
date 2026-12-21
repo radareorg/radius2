@@ -887,46 +887,25 @@ pub fn do_operation(state: &mut State, operation: &Operations) {
                 }
             }
         }
-        Operations::Ceiling => {
-            let t = get_stack_taint(state, 1);
-            let arg1 = pop_double(state);
-            push_value(state, Value::Concrete(f64::to_bits(arg1.ceil()), t));
-        }
-        Operations::Floor => {
-            let t = get_stack_taint(state, 1);
-            let arg1 = pop_double(state);
-            push_value(state, Value::Concrete(f64::to_bits(arg1.floor()), t));
-        }
-        Operations::Round => {
-            let t = get_stack_taint(state, 1);
-            let arg1 = pop_double(state);
-            push_value(state, Value::Concrete(f64::to_bits(arg1.round()), t));
-        }
-        Operations::SquareRoot => {
-            let t = get_stack_taint(state, 1);
-            let arg1 = pop_double(state);
-            push_value(state, Value::Concrete(f64::to_bits(arg1.sqrt()), t));
-        }
-        Operations::DoubleToInt => {
-            let t = get_stack_taint(state, 1);
-            let arg1 = pop_double(state);
-            let value = if arg1 > i64::MIN as f64 && arg1 < i64::MAX as f64 {
-                arg1 as i64 as u64
-            } else {
-                0
+        Operations::Ceiling
+        | Operations::Floor
+        | Operations::Round
+        | Operations::SquareRoot
+        | Operations::DoubleToInt
+        | Operations::SignedToDouble
+        | Operations::UnsignedToDouble => {
+            let signed = matches!(operation, Operations::SignedToDouble);
+            let val = pop_value(state, false, signed);
+            let raw = state.solver.to_bv(&val, 64);
+            let bits = match operation {
+                Operations::SquareRoot => Format::DOUBLE.sqrt(&raw, &state.bvv(0, 2)),
+                Operations::DoubleToInt => Format::double_to_integer(&raw),
+                Operations::SignedToDouble | Operations::UnsignedToDouble => {
+                    Format::integer_to_double(&raw, signed)
+                }
+                _ => Format::integral(&raw, operation),
             };
-            push_value(state, Value::Concrete(value, t));
-        }
-        Operations::SignedToDouble => {
-            let t = get_stack_taint(state, 1);
-            let arg1 = pop_concrete(state, false, true);
-            let value = Value::Concrete(f64::to_bits(arg1 as i64 as f64), t);
-            push_value(state, value);
-        }
-        Operations::UnsignedToDouble => {
-            let t = get_stack_taint(state, 1);
-            let arg1 = pop_concrete(state, false, false);
-            push_value(state, Value::Concrete(f64::to_bits(arg1 as f64), t));
+            push_value(state, Value::Symbolic(bits, val.get_taint()).try_con());
         }
         // 'size,value,F2D' and 'size,value,D2F'
         Operations::FloatToDouble | Operations::DoubleToFloat => {

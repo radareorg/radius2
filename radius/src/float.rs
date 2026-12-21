@@ -205,6 +205,87 @@ impl Format {
         sign.concat(&sig.redor().cond_bv(&rounded, &num(&rounded, 0)))
     }
 
+    /// Square root by base-four digit recurrence, retaining a sticky remainder.
+    pub(crate) fn sqrt(self, x: &B, mode: &B) -> B {
+        let a = self.unpack(x);
+        let f = self.frac;
+        let bias = num(&a.exp, self.bias());
+        let exp = a.exp.sub(&bias);
+        let rad = a.sig.uext(1).concat(&make_bv(x, 0, f + 6));
+        let rad = bit(&exp, 0).cond_bv(&rad.sll(&num(&rad, 1)), &rad);
+        let exp = exp.sra(&num(&exp, 1)).add(&bias);
+        let mut root = make_bv(x, 0, f + 6);
+        let mut rem = root.clone();
+        let one = num(&root, 1);
+        let two = num(&root, 2);
+        for i in (0..f + 4).rev() {
+            let pair = rad.slice(2 * i + 1, 2 * i).uext(f + 4);
+            rem = rem.sll(&two).or(&pair);
+            let trial = root.sll(&two).or(&one);
+            let fits = rem.ugte(&trial);
+            rem = fits.cond_bv(&rem.sub(&trial), &rem);
+            root = root.sll(&one).or(&fits.uext(f + 5));
+        }
+        let sig = root.slice(f + 4, 0).or(&rem.redor().uext(f + 4));
+        let value = self.round(&a.sign, &exp, &sig, mode);
+        let quiet = num(x, 1 << (f - 1));
+        let special = a
+            .sign
+            .cond_bv(&self.infinity(x).or(&quiet), &a.inf.cond_bv(x, &value));
+        a.nan.cond_bv(&x.or(&quiet), &a.zero.cond_bv(x, &special))
+    }
+
+    /// Convert a 64-bit integer to binary64 with one nearest-even rounding.
+    pub(crate) fn integer_to_double(x: &B, signed: bool) -> B {
+        let sign = if signed { bit(x, 63) } else { make_bv(x, 0, 1) };
+        let mag = sign.cond_bv(&x.neg(), x);
+        let (sig, exp) = normalize(mag, make_bv(x, 1023 + 63, 13), 63);
+        let sig = jam(&sig, &num(&sig, 8)).slice(56, 0);
+        Self::DOUBLE.round(&sign, &exp, &sig, &make_bv(x, 0, 2))
+    }
+
+    // ESIL D2I truncates and returns zero outside its open signed range.
+    pub(crate) fn double_to_integer(x: &B) -> B {
+        let a = Self::DOUBLE.unpack(x);
+        let exp = a.exp.sub(&num(&a.exp, 1023));
+        let dist = exp.sub(&num(&exp, 52));
+        let mag = a.sig.uext(11);
+        let n = dist
+            .slt(&num(&exp, 0))
+            .cond_bv(&mag.srl(&dist.neg().uext(51)), &mag.sll(&dist.uext(51)));
+        let signed = a.sign.cond_bv(&n.neg(), &n);
+        exp.slt(&num(&exp, 63)).cond_bv(&signed, &num(x, 0))
+    }
+
+    /// Round a binary64 value to an integral float. ESIL ROUND breaks ties
+    /// away from zero, unlike the default arithmetic rounding direction.
+    pub(crate) fn integral(x: &B, op: &crate::operations::Operations) -> B {
+        use crate::operations::Operations;
+        let sign = bit(x, 63);
+        let mag = x.slice(62, 0);
+        let exp = x.slice(62, 52);
+        let dist = num(&exp, 1075).sub(&exp).uext(52);
+        let step = num(&mag, 1).sll(&dist);
+        let discarded = mag.and(&step.sub(&num(&mag, 1)));
+        let whole = mag.sub(&discarded);
+        let (inc, bump) = match op {
+            Operations::Floor => (sign.clone(), sign.clone()),
+            Operations::Ceiling => (sign.not(), sign.not()),
+            _ => (
+                discarded.ugte(&step.srl(&num(&step, 1))),
+                exp._eq(&num(&exp, 1022)),
+            ),
+        };
+        let rounded = inc
+            .and(&discarded.redor())
+            .cond_bv(&whole.add(&step), &whole);
+        let small = bump
+            .and(&mag.redor())
+            .cond_bv(&num(&mag, 1f64.to_bits()), &num(&mag, 0));
+        let value = exp.ult(&num(&exp, 1023)).cond_bv(&small, &rounded);
+        exp.ugte(&num(&exp, 1075)).cond_bv(x, &sign.concat(&value))
+    }
+
     pub(crate) fn binary(self, op: Op, x: &B, y: &B, mode: &B) -> B {
         let f = self.frac;
         let a = self.unpack(x);
@@ -377,4 +458,55 @@ fn symbolic_double_arithmetic_keeps_both_inputs_free() {
         s.pop();
     }
     assert!(s.assertions.is_empty());
+}
+
+#[test]
+fn unary_operations_match_numeric_boundaries() {
+    use crate::operations::Operations::*;
+    let s = crate::solver::Solver::default();
+    for x in [
+        0.,
+        -0.,
+        0.3,
+        -0.5,
+        -1.5,
+        2.5,
+        3.8,
+        1234567.89,
+        2f64.powi(52),
+        f64::MAX,
+        f64::MIN_POSITIVE,
+        f64::from_bits(1),
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ] {
+        let raw = s.bvv(x.to_bits(), 64);
+        for (op, expected) in [(Floor, x.floor()), (Ceiling, x.ceil()), (Round, x.round())] {
+            assert_eq!(
+                Format::integral(&raw, &op).as_u64(),
+                Some(expected.to_bits()),
+                "{op:?} {x}"
+            );
+        }
+        let root = Format::DOUBLE.sqrt(&raw, &s.bvv(0, 2)).as_u64().unwrap();
+        if x < 0. {
+            assert!(f64::from_bits(root).is_nan())
+        } else {
+            assert_eq!(root, x.sqrt().to_bits(), "{x}");
+        }
+        let integer = if x.abs() >= 2f64.powi(63) {
+            0
+        } else {
+            x as i64 as u64
+        };
+        assert_eq!(Format::double_to_integer(&raw).as_u64(), Some(integer));
+        for signed in [true, false] {
+            let n = x.to_bits();
+            let expected = if signed { n as i64 as f64 } else { n as f64 };
+            assert_eq!(
+                Format::integer_to_double(&raw, signed).as_u64(),
+                Some(expected.to_bits())
+            );
+        }
+    }
 }
