@@ -649,7 +649,9 @@ impl Processor {
             if state.strict && instr.disasm == "invalid" {
                 state.set_inactive();
             } else {
-                self.parse(state, words);
+                if !crate::simd::execute(state, &instr.opcode, instr.esil.trim().is_empty()) {
+                    self.parse(state, words);
+                }
                 if state.sync_failure() {
                     return;
                 }

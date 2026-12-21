@@ -140,6 +140,13 @@ impl Format {
         exp._eq(&num(&exp, self.max_exp())).and(&frac.redor())
     }
 
+    pub(crate) fn flush(self, x: &B, enabled: &B) -> B {
+        let high = self.frac + self.exp;
+        let subnormal = x.slice(high - 1, self.frac).redor().not();
+        let zero = bit(x, high).concat(&make_bv(x, 0, high));
+        enabled.and(&subnormal).cond_bv(&zero, x)
+    }
+
     fn unpack(self, x: &B) -> Parts {
         let f = self.frac;
         let sign = bit(x, f + self.exp);

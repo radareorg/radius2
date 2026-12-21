@@ -40,3 +40,5 @@ mod wide;
 pub use wide::WideValue;
 
 mod float;
+
+mod simd;

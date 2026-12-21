@@ -211,3 +211,57 @@ fn neon_add_wraps_each_byte() {
         assert_eq!(s.registers.get(name).as_u64(), Some(0xff0100808200ff01));
     }
 }
+
+fn pair(a: f32, b: f32) -> u64 {
+    u64::from(a.to_bits()) | (u64::from(b.to_bits()) << 32)
+}
+
+#[test]
+fn packed_float_legacy_avx_and_masked_results() {
+    let mut r = Radius::new("../tests/hello");
+    let mut s = r.init_state();
+    for i in 0..8 {
+        s.registers.set(&format!("zmm0[{i}]"), vc(pair(1., -0.5)));
+        s.registers.set(&format!("zmm1[{i}]"), vc(pair(2., 0.25)));
+    }
+    execute(&r, &mut s, "0f58c1");
+    assert_eq!(s.registers.get("xmm0h").as_u64(), Some(pair(3., -0.25)));
+    assert_eq!(s.registers.get("ymm0[2]").as_u64(), Some(pair(1., -0.5)));
+    execute(&r, &mut s, "c5fc58c1");
+    assert_eq!(s.registers.get("ymm0[0]").as_u64(), Some(pair(5., 0.)));
+    assert_eq!(s.registers.get("ymm0[3]").as_u64(), Some(pair(3., -0.25)));
+    assert_eq!(s.registers.get("zmm0[7]").as_u64(), Some(0));
+    s.registers.set("k1", vc(0x5555));
+    execute(&r, &mut s, "62f17cc958c1");
+    assert_eq!(s.registers.get("zmm0[0]").as_u64(), Some(pair(7., 0.)));
+    assert_eq!(s.registers.get("zmm0[7]").as_u64(), Some(pair(2., 0.)));
+}
+
+#[test]
+fn neon_float_and_symbolic_sse_rounding() {
+    let mut r = Radius::new("../tests/hello");
+    let mut s = r.init_state();
+    let x = s.bv("single", 32);
+    let lhs = s.bvv(0, 32).concat(&x);
+    s.registers.set("xmm0l", crate::Value::Symbolic(lhs, 0));
+    s.registers.set("xmm1l", vc(pair(2f32.powi(-24), 0.)));
+    s.registers.set("mxcsr", vc(2 << 13));
+    execute(&r, &mut s, "0f58c1");
+    assert!(s.solver.assertions.is_empty());
+    s.assert_bv(&x._eq(&s.bvv(0x3f800000, 32)));
+    assert_eq!(
+        s.solver.eval_to_u64(&s.registers.get("xmm0l")),
+        Some(0x3f800001)
+    );
+    r.r2api.cmd("e asm.arch=arm;e asm.bits=64").unwrap();
+    r.r2api.info.bin.arch = "arm".into();
+    let mut s = r.init_state();
+    for suffix in ["l", "h"] {
+        s.registers.set(&format!("v1{suffix}"), vc(pair(2., -3.)));
+        s.registers.set(&format!("v2{suffix}"), vc(pair(4., 0.5)));
+    }
+    execute(&r, &mut s, "20d4224e");
+    for name in ["v0l", "v0h"] {
+        assert_eq!(s.registers.get(name).as_u64(), Some(pair(6., -2.5)));
+    }
+}

@@ -302,6 +302,15 @@ impl Registers {
         }
     }
 
+    pub(crate) fn set_vector(&mut self, index: usize, value: Value, clear_upper: bool) {
+        let reg = &self.indexes[index];
+        if clear_upper && reg.reg_info.offset == reg.bounds.start {
+            self.values[reg.value_index] = self.solver.to_sym(&value, reg.bounds.size as u32);
+        } else {
+            self.set_value(index, value);
+        }
+    }
+
     pub fn set_value(&mut self, index: usize, value: Value) {
         let register = &self.indexes[index];
 
