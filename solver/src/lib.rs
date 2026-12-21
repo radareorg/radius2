@@ -173,7 +173,7 @@ impl BitVec {
     fn binary(&self, rhs: &Self, op: fn(&mut Arena, Lit, Lit) -> Lit) -> Result<Self, Error> {
         self.compatible(rhs)?;
         let mut arena = self.arena.borrow_mut();
-        let bits: Vec<_> = self
+        let bits: Rc<[Lit]> = self
             .bits
             .iter()
             .zip(rhs.bits.iter())
@@ -183,7 +183,7 @@ impl BitVec {
     }
 
     pub fn not(&self) -> Self {
-        self.term(self.bits.iter().map(|b| -b).collect::<Vec<_>>())
+        self.term(self.bits.iter().map(|b| -b).collect::<Rc<[_]>>())
     }
 
     pub fn and(&self, rhs: &Self) -> Result<Self, Error> {
@@ -391,18 +391,22 @@ impl Solver {
     }
 
     pub fn check(&self) -> Outcome {
-        self.run(&self.assertions)
+        self.run([])
     }
 
     pub fn check_assuming(&self, assumptions: &[BitVec]) -> Result<Outcome, Error> {
-        let mut roots = self.assertions.clone();
         for condition in assumptions {
-            roots.push(condition.predicate(&self.arena)?);
+            condition.predicate(&self.arena)?;
         }
-        Ok(self.run(&roots))
+        Ok(self.run(assumptions.iter().map(|term| term.bits[0])))
     }
 
-    fn run(&self, roots: &[Lit]) -> Outcome {
+    fn run<I>(&self, extra: I) -> Outcome
+    where
+        I: IntoIterator<Item = Lit>,
+        I::IntoIter: Clone,
+    {
+        let roots = self.assertions.iter().copied().chain(extra);
         let mut budget = Budget {
             start: Instant::now(),
             timeout: self.timeout,

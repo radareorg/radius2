@@ -24,10 +24,10 @@ impl Solver {
         if term.width() > 64 {
             return Err(Error::ScalarTooWide);
         }
-        let mut branch = self.clone();
+        let mut blocked = Vec::new();
         let mut values = Vec::new();
         let completion = loop {
-            match branch.check() {
+            match self.run(blocked.iter().copied()) {
                 Outcome::Unsat => break Completion::Complete,
                 Outcome::Unknown(reason) => break Completion::Unknown(reason),
                 Outcome::Sat(_) if values.len() == limit => break Completion::Limit,
@@ -35,7 +35,7 @@ impl Solver {
                     let value = model.u64(term).ok_or(Error::ScalarTooWide)?;
                     values.push(value);
                     let constant = self.constant(value, term.width())?;
-                    branch.assert(&term.eq(&constant)?.not())?;
+                    blocked.push(-term.eq(&constant)?.bits[0]);
                 }
             }
         };
@@ -56,7 +56,7 @@ impl Solver {
         if !Rc::ptr_eq(&self.arena, &term.arena) {
             return Err(Error::ForeignTerm);
         }
-        let mut roots = self.assertions.clone();
+        let mut roots = Vec::with_capacity(term.width());
         let mut witness = match self.check() {
             Outcome::Sat(m) => m,
             other => return Ok(other),
@@ -69,7 +69,7 @@ impl Solver {
             if witness.bit(bit) == maximum {
                 continue;
             }
-            match self.run(&roots) {
+            match self.run(roots.iter().copied()) {
                 Outcome::Sat(m) => witness = m,
                 Outcome::Unsat => {
                     roots.pop();

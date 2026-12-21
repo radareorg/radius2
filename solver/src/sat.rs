@@ -173,7 +173,12 @@ impl Search {
         target
     }
 
-    fn check(&mut self, inputs: &[Lit], roots: &[Lit], budget: &mut Budget) -> Result<bool, Stop> {
+    fn check(
+        &mut self,
+        inputs: &[Lit],
+        roots: impl Iterator<Item = Lit> + Clone,
+        budget: &mut Budget,
+    ) -> Result<bool, Stop> {
         self.undo(0);
         self.choices.clear();
         for i in 0..self.units.len() {
@@ -181,7 +186,7 @@ impl Search {
                 return Ok(false);
             }
         }
-        for &root in roots {
+        for root in roots {
             if !self.assign(root, NO_REASON) {
                 return Ok(false);
             }
@@ -254,14 +259,21 @@ impl Engine {
         self.base_words += self.search.clauses.len() - start;
     }
 
-    fn sync(&mut self, nodes: &[Gate], roots: &[Lit], budget: &Budget) -> Result<(), Stop> {
-        let common = self
-            .roots
-            .iter()
-            .zip(roots)
-            .take_while(|((a, _), b)| a == *b)
-            .count();
-        if common == roots.len() && common == self.roots.len() {
+    fn sync(
+        &mut self,
+        nodes: &[Gate],
+        roots: impl Iterator<Item = Lit> + Clone,
+        budget: &Budget,
+    ) -> Result<(), Stop> {
+        let mut roots = roots.peekable();
+        let mut common = 0;
+        for &(old, _) in &self.roots {
+            if roots.next_if_eq(&old).is_none() {
+                break;
+            }
+            common += 1;
+        }
+        if common == self.roots.len() && roots.peek().is_none() {
             return Ok(());
         }
         if let Some(&(_, checkpoint)) = self.roots.get(common) {
@@ -270,7 +282,7 @@ impl Engine {
             }
             self.roots.truncate(common);
         }
-        for &root in &roots[common..] {
+        for root in roots {
             self.roots.push((root, self.reachable.len()));
             self.pending.push(root);
             while let Some(lit) = self.pending.pop() {
@@ -303,7 +315,7 @@ impl Engine {
     pub(crate) fn solve(
         &mut self,
         nodes: &[Gate],
-        roots: &[Lit],
+        roots: impl Iterator<Item = Lit> + Clone,
         budget: &mut Budget,
     ) -> Result<Option<Vec<i8>>, Stop> {
         budget.check_time()?;
@@ -312,13 +324,13 @@ impl Engine {
         if self.search.clauses.len() - self.base_words > self.base_words.max(65536) {
             *self = Self::default();
         }
-        let size = roots.iter().map(|&r| index(r)).max().unwrap_or(1) + 1;
+        let size = roots.clone().map(index).max().unwrap_or(1) + 1;
         if size > self.encoded.len() {
             self.encoded.resize(size, false);
             self.active.resize(size, false);
             self.search.grow(size);
         }
-        if let Err(stop) = self.sync(nodes, roots, budget) {
+        if let Err(stop) = self.sync(nodes, roots.clone(), budget) {
             // A partial traversal cannot serve as a prefix for another check.
             *self = Self::default();
             return Err(stop);
