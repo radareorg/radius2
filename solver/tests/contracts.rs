@@ -198,3 +198,71 @@ fn learned_clauses_survive_checks_without_leaking_assumptions() -> Result<(), Er
     assert!(matches!(s.check_assuming(&rules)?, Unsat));
     Ok(())
 }
+
+#[test]
+fn changing_clause_sets_match_exhaustive_search() -> Result<(), Error> {
+    // Reuse a single arena across many satisfiable and unsatisfiable queries.
+    // The mask pair for each disjunction represents positive and negative bits.
+    let mut seed = 41_u32;
+    let mut pick = |limit: u32| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) % limit
+    };
+    let mut s = Solver::new();
+    let x = s.variable("x", 8)?;
+    let mut clauses = Vec::new();
+    for _ in 0..96 {
+        let mut term = s.constant(0, 1)?;
+        let (mut pos, mut neg) = (0u64, 0u64);
+        while (pos | neg).count_ones() < 3 {
+            let i = pick(8) as usize;
+            let mask = 1 << i;
+            if (pos | neg) & mask != 0 {
+                continue;
+            }
+            let bit = x.slice(i, i)?;
+            if pick(2) == 0 {
+                pos |= mask;
+                term = term.or(&bit)?;
+            } else {
+                neg |= mask;
+                term = term.or(&bit.not())?;
+            }
+        }
+        clauses.push((term, pos, neg));
+    }
+    let mut sat = 0;
+    for _ in 0..512 {
+        let count = 20 + pick(56) as usize;
+        for i in 0..count {
+            let j = i + pick((clauses.len() - i) as u32) as usize;
+            clauses.swap(i, j);
+        }
+        let selected = &clauses[..count];
+        let valid = |v: u64| {
+            selected
+                .iter()
+                .all(|&(_, pos, neg)| v & pos != 0 || !v & neg != 0)
+        };
+        let exists = (0..256).any(valid);
+        s.push();
+        for (c, _, _) in &selected[..count / 2] {
+            s.assert(c)?;
+        }
+        let extra: Vec<_> = selected[count / 2..]
+            .iter()
+            .map(|(c, _, _)| c.clone())
+            .collect();
+        match s.check_assuming(&extra)? {
+            Outcome::Sat(model) => {
+                sat += 1;
+                assert!(exists && valid(model.u64(&x).unwrap()));
+            }
+            Outcome::Unsat => assert!(!exists),
+            Outcome::Unknown(reason) => panic!("{reason:?}"),
+        }
+        s.pop()?;
+    }
+    assert!(sat > 0 && sat < 512);
+    Ok(())
+}
