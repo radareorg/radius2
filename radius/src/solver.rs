@@ -100,7 +100,7 @@ impl Solver {
     pub fn duplicate(&self) -> Self {
         let btor = Arc::new(self.btor.duplicate());
 
-        let mut solver = Solver {
+        Solver {
             frames: self
                 .frames
                 .iter()
@@ -111,20 +111,19 @@ impl Solver {
                     })
                 })
                 .collect(),
+            assertions: self
+                .assertions
+                .iter()
+                .map(|a| {
+                    Btor::get_matching_bv(btor.clone(), a)
+                        .expect("duplicated context must contain every asserted node")
+                })
+                .collect(),
             btor,
-            assertions: Vec::with_capacity(256),
             indexes: self.indexes.clone(),
             eval_max: self.eval_max,
             failure: self.failure.clone(),
-        };
-
-        solver.assertions = self
-            .assertions
-            .iter()
-            .map(|a| solver.translate(a).unwrap())
-            .collect();
-
-        solver
+        }
     }
 
     pub fn apply_assertions(&self) {
@@ -174,48 +173,23 @@ impl Solver {
     }
 
     pub fn conditional(&self, cond: &Value, if_val: &Value, else_val: &Value) -> Value {
-        let mut max_bit = 1;
-        if if_val.is_symbolic() || else_val.is_symbolic() {
-            if let Value::Symbolic(ifv, _) = if_val {
-                max_bit = ifv.get_width();
+        let taint = if_val.get_taint() | else_val.get_taint();
+        let width = match (if_val, else_val) {
+            (Value::Concrete(a, _), Value::Concrete(b, _)) if a == b => {
+                return Value::Concrete(*a, taint);
             }
-
-            if let Value::Symbolic(elv, _) = else_val {
-                if elv.get_width() > max_bit {
-                    max_bit = elv.get_width()
-                }
-            }
-        } else {
-            // add exception for if(c, y, y) for concrete y
-            if let Some(x) = if_val.as_u64() {
-                if let Some(y) = else_val.as_u64() {
-                    if x == y {
-                        return Value::Concrete(
-                            if_val.as_u64().unwrap(),
-                            if_val.get_taint() | else_val.get_taint(),
-                        );
-                    }
-                }
-            }
-            max_bit = 64;
-        }
-
+            (Value::Concrete(..), Value::Concrete(..)) => 64,
+            (Value::Symbolic(a, _), Value::Symbolic(b, _)) => a.get_width().max(b.get_width()),
+            (Value::Symbolic(v, _), _) | (_, Value::Symbolic(v, _)) => v.get_width(),
+        };
         match cond {
-            Value::Concrete(val, t) => {
-                if *val != 0 {
-                    if_val.with_taint(*t)
-                } else {
-                    else_val.with_taint(*t)
-                }
-            }
-            Value::Symbolic(val, t) => {
-                let taint = if_val.get_taint() | else_val.get_taint();
-                Value::Symbolic(
-                    val.slice(0, 0)
-                        .cond_bv(&self.to_bv(if_val, max_bit), &self.to_bv(else_val, max_bit)),
-                    taint | t,
-                )
-            }
+            Value::Concrete(0, t) => else_val.with_taint(*t),
+            Value::Concrete(_, t) => if_val.with_taint(*t),
+            Value::Symbolic(val, t) => Value::Symbolic(
+                val.redor()
+                    .cond_bv(&self.to_bv(if_val, width), &self.to_bv(else_val, width)),
+                taint | t,
+            ),
         }
     }
 
@@ -315,10 +289,9 @@ impl Solver {
     }
 
     pub fn eval_to_u64(&self, value: &Value) -> Option<u64> {
-        if let Some(Value::Concrete(val, _t)) = self.eval(value) {
-            Some(val)
-        } else {
-            None
+        match value {
+            Value::Concrete(n, _) => Some(*n),
+            Value::Symbolic(bits, _) => self.scalar_model(bits),
         }
     }
 
@@ -396,8 +369,11 @@ impl Solver {
 
     #[inline]
     pub fn assert(&mut self, value: &Value) {
-        self.assertions
-            .push(self.to_bv(&!value.eq(&Value::Concrete(0, 0)), 1));
+        let predicate = match value {
+            Value::Concrete(n, _) => self.bvv(u64::from(*n != 0), 1),
+            Value::Symbolic(bits, _) => bits.redor(),
+        };
+        self.assertions.push(predicate);
     }
 
     /// Check all current constraints, including assertions on the native context.
@@ -413,7 +389,7 @@ impl Solver {
             Value::Concrete(..) => self.check(),
             Value::Symbolic(bits, _) => {
                 let _scope = self.query(false);
-                bits._eq(&self.bvv(0, bits.get_width())).not().assert();
+                bits.redor().assert();
                 self.sat()
             }
         }
@@ -774,4 +750,29 @@ fn scoped_models_evaluate_unasserted_terms_on_demand() {
     assert!(matches!(solver.btor.model_gen(), ModelGen::All));
     solver.assert_bv(&y._eq(&solver.bvv(255, 8)));
     assert_eq!(solver.evaluate(&sum), Some(Value::Concrete(6, 0)));
+}
+
+#[test]
+fn multi_bit_conditions_use_nonzero_truth_consistently() {
+    use crate::vc;
+    let mut s = Solver::default();
+    let x = s.bv("condition", 8);
+    let cond = Value::Symbolic(x.clone(), 4);
+    let choice = s.conditional(&cond, &vc(9), &vc(3));
+    assert_eq!(choice.get_taint(), 4);
+    for n in [0, 1, 2, 128, 255] {
+        s.push();
+        s.assert_bv(&x._eq(&s.bvv(n, 8)));
+        let expected = s.conditional(&vc(n), &vc(9), &vc(3));
+        assert_eq!(s.eval_to_u64(&choice), expected.as_u64());
+        let status = if n == 0 {
+            SolverResult::Unsat
+        } else {
+            SolverResult::Sat
+        };
+        assert_eq!(s.check_with(&cond), status);
+        s.assert(&cond);
+        assert_eq!(s.check(), status);
+        s.pop();
+    }
 }
