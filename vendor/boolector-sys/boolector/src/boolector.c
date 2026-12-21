@@ -3700,6 +3700,22 @@ boolector_get_index_width (Btor *btor, BoolectorNode *n_array)
   return res;
 }
 
+uint64_t
+boolector_get_const_u64 (Btor *btor, BoolectorNode *node)
+{
+  BtorNode *exp = BTOR_IMPORT_BOOLECTOR_NODE (node);
+  BTOR_ABORT_ARG_NULL (btor);
+  BTOR_ABORT_ARG_NULL (node);
+  BTOR_ABORT_REFS_NOT_POS (exp);
+  BTOR_ABORT_BTOR_MISMATCH (btor, exp);
+  BTOR_ABORT (!btor_node_is_bv_const (exp), "expected a constant");
+  BTOR_ABORT (btor_node_bv_get_width (btor, exp) > 64, "constant too wide");
+  return btor_bv_to_uint64 (
+      btor_node_is_inverted (exp)
+          ? btor_node_bv_const_get_invbits (btor_node_real_addr (exp))
+          : btor_node_bv_const_get_bits (exp));
+}
+
 const char *
 boolector_get_bits (Btor *btor, BoolectorNode *node)
 {

@@ -356,6 +356,15 @@ impl<R: Borrow<Btor> + Clone> BV<R> {
     /// assert_eq!(unconstrained.as_u64(), None);
     /// ```
     pub fn as_u64(&self) -> Option<u64> {
+        if let Some(read) = CONSTANT_READER {
+            if !self.is_const() {
+                return None;
+            }
+            if self.get_width() <= 64 {
+                // Both handles belong to this live, width-checked constant.
+                return Some(unsafe { read(self.btor.borrow().as_raw(), self.node) });
+            }
+        }
         u64::from_str_radix(&self.as_binary_str()?, 2).ok()
     }
 
@@ -1524,4 +1533,17 @@ fn small_constants_extend_to_the_requested_width() {
             assert_eq!(u128::from_str_radix(&bits, 2).unwrap(), n as u128 & mask);
         }
     }
+}
+
+#[test]
+fn scalar_constants_match_bit_strings_in_both_polarities() {
+    let btor = std::rc::Rc::new(Btor::new());
+    for width in [1, 7, 8, 31, 32, 33, 63, 64, 65, 128] {
+        let v = BV::from_u64(btor.clone(), 0xabcdef0123456789, width);
+        for bits in [v.not(), v] {
+            let text = bits.as_binary_str().unwrap();
+            assert_eq!(bits.as_u64(), u64::from_str_radix(&text, 2).ok());
+        }
+    }
+    assert_eq!(BV::new(btor, 8, None).as_u64(), None);
 }

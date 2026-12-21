@@ -1885,6 +1885,9 @@ uint32_t boolector_get_width (Btor *btor, BoolectorNode *node);
 */
 uint32_t boolector_get_index_width (Btor *btor, BoolectorNode *n_array);
 
+/* Radius2 extension for constants with at most 64 bits. */
+uint64_t boolector_get_const_u64 (Btor *btor, BoolectorNode *node);
+
 /*!
   Get the bit-vector of a constant node represented as a bit string.
   Must be freed via boolector_free_bits.

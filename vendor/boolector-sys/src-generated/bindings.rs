@@ -711,6 +711,10 @@ extern "C" {
 extern "C" {
     pub fn boolector_get_index_width(btor: *mut Btor, n_array: *mut BoolectorNode) -> u32;
 }
+#[cfg(bundled_boolector)]
+extern "C" {
+    pub fn boolector_get_const_u64(btor: *mut Btor, node: *mut BoolectorNode) -> u64;
+}
 extern "C" {
     pub fn boolector_get_bits(
         btor: *mut Btor,

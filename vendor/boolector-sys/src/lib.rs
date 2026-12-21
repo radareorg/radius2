@@ -9,3 +9,10 @@
 
 include!("../src-generated/bindings.rs");
 include!("../src-generated/options.rs");
+
+/// External Boolector builds do not export the Radius2 constant reader.
+pub type ConstantReader = unsafe extern "C" fn(*mut Btor, *mut BoolectorNode) -> u64;
+#[cfg(bundled_boolector)]
+pub const CONSTANT_READER: Option<ConstantReader> = Some(boolector_get_const_u64);
+#[cfg(not(bundled_boolector))]
+pub const CONSTANT_READER: Option<ConstantReader> = None;

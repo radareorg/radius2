@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(bundled_boolector)");
     println!("cargo:rerun-if-env-changed=BOOLECTOR_NO_VENDOR");
     #[cfg(feature = "vendor-lgl")]
     if std::env::var("BOOLECTOR_NO_VENDOR").map_or(true, |v| v == "0") {
@@ -10,6 +11,7 @@ fn main() {
 
 #[cfg(feature = "vendor-lgl")]
 fn build_native() {
+    println!("cargo:rustc-cfg=bundled_boolector");
     let mut build = cc::Build::new();
     build.std("gnu99").opt_level(3).debug(false).warnings(false);
     for flag in [
