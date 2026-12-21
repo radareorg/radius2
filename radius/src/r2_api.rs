@@ -1073,13 +1073,24 @@ impl R2Api {
     }
 
     pub fn set_file(&mut self, path: &str) {
-        if let Some(file) = self.get_files().unwrap().iter().find(|f| f.uri == path) {
-            self.cmd(format!("op {}", file.fd).as_str()).unwrap();
+        self.try_set_file(path).expect("failed to select file");
+    }
+
+    pub fn try_set_file(&mut self, path: &str) -> R2Result<()> {
+        if let Some(file) = self.get_files()?.iter().find(|f| f.uri == path) {
+            self.try_set_file_fd(file.fd)?;
         }
+        Ok(())
     }
 
     pub fn set_file_fd(&mut self, fd: usize) {
-        self.cmd(format!("op {}", fd).as_str()).unwrap();
+        self.try_set_file_fd(fd)
+            .expect("failed to select file descriptor");
+    }
+
+    pub fn try_set_file_fd(&mut self, fd: usize) -> R2Result<()> {
+        self.cmd(&format!("op {fd}"))?;
+        Ok(())
     }
 
     pub fn get_libraries(&mut self) -> R2Result<Vec<String>> {
@@ -1100,82 +1111,74 @@ impl R2Api {
 
     // load libraries, return list of full loaded paths
     pub fn load_libraries(&mut self, lib_paths: &[String]) -> R2Result<Vec<String>> {
-        let paths = self.load_library_helper(lib_paths, &[])?;
-        self.cmd("op 3").unwrap_or_default(); // usually the main module is 3 idk
+        let paths = self.load_library_helper(lib_paths, &[]);
+        let restore = self.try_set_file_fd(3);
+        let paths = paths?;
+        restore?;
         Ok(paths)
     }
 
-    // this got a little nuts
     pub fn load_library_helper(
         &mut self,
         lib_paths: &[String],
         loaded_paths: &[String],
     ) -> R2Result<Vec<String>> {
+        let mut paths = loaded_paths.to_vec();
+        self.load_dependencies(lib_paths, &mut paths)?;
+        Ok(paths)
+    }
+
+    fn highest_segment(&mut self) -> R2Result<u64> {
+        self.get_segments()?
+            .into_iter()
+            .map(|s| s.vaddr)
+            .max()
+            .ok_or_else(|| "no segments for library placement".into())
+    }
+
+    fn load_dependencies(
+        &mut self,
+        lib_paths: &[String],
+        loaded: &mut Vec<String>,
+    ) -> R2Result<()> {
         let bits = self.info.bin.bits;
-        let mut sections = self.get_segments().unwrap();
-        let relocations = self.get_relocations().unwrap();
+        let mut high_addr = self.highest_segment()?;
+        let relocations: HashMap<_, _> = self
+            .get_relocations()?
+            .into_iter()
+            .map(|r| (r.name, r.vaddr))
+            .collect();
 
-        let mut relocation_map = HashMap::new();
-        for reloc in &relocations {
-            relocation_map.insert(reloc.name.clone(), reloc);
-        }
-
-        let mut high_addr = sections.iter().map(|s| s.vaddr).max().unwrap();
-
-        let libs = self.get_libraries()?;
-
-        let mut paths = lib_paths.to_owned();
-        paths.push("".to_owned()); // add cur dir ?
-
-        let mut full_paths = loaded_paths.to_owned();
-
-        for lib in &libs {
-            for path in &paths {
-                let lib_path = Path::new(path)
-                    .join(lib)
-                    .to_str()
-                    .unwrap_or_default()
-                    .to_owned();
-
-                let loaded = full_paths.iter().any(|x| x == &lib_path);
-                if !loaded && Path::new(&lib_path).exists() {
-                    let load_addr = (high_addr & 0xfffffffffffff000) + 0x3000; // idk
-                    self.cmd(format!("o {} {}", lib_path, load_addr).as_str())?;
-                    full_paths.push(lib_path);
-
-                    sections = self.get_segments().unwrap();
-                    high_addr = sections.iter().map(|s| s.vaddr).max().unwrap();
-
-                    for export in &self.get_exports().unwrap() {
-                        if let Some(reloc) = relocation_map.get(&export.name) {
-                            // write the export address into the reloc
-                            self.cmd(
-                                format!("wv{} {} @ {}", bits / 8, export.vaddr, reloc.vaddr)
-                                    .as_str(),
-                            )?;
-                        }
-                    }
-                    if let Ok(librs) = self.load_library_helper(lib_paths, &full_paths) {
-                        full_paths = librs;
-                    }
-                    break;
-                } else if loaded {
-                    // if its already loaded we still have to select it and get the exports
-                    self.set_file(&lib_path);
-                    for export in &self.get_exports().unwrap() {
-                        if let Some(reloc) = relocation_map.get(&export.name) {
-                            self.cmd(
-                                format!("wv{} {} @ {}", bits / 8, export.vaddr, reloc.vaddr)
-                                    .as_str(),
-                            )?;
-                        }
-                    }
-                    break;
+        for lib in self.get_libraries()? {
+            for path in lib_paths.iter().map(String::as_str).chain([""]) {
+                let file = Path::new(path).join(&lib);
+                let name = file.to_str().ok_or("invalid library path")?;
+                let known = loaded.iter().any(|x| x == name);
+                if known {
+                    self.try_set_file(name)?;
+                } else if file.exists() {
+                    let addr = (high_addr & !0xfff)
+                        .checked_add(0x3000)
+                        .ok_or("library address overflow")?;
+                    self.cmd(&format!("o {name} {addr}"))?;
+                    loaded.push(name.to_owned());
+                    high_addr = self.highest_segment()?;
+                } else {
+                    continue;
                 }
+
+                for export in self.get_exports()? {
+                    if let Some(addr) = relocations.get(&export.name) {
+                        self.cmd(&format!("wv{} {} @ {addr}", bits / 8, export.vaddr))?;
+                    }
+                }
+                if !known {
+                    self.load_dependencies(lib_paths, loaded)?;
+                }
+                break;
             }
         }
-
-        Ok(full_paths)
+        Ok(())
     }
 
     pub fn clear(&mut self) {}

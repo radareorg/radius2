@@ -107,6 +107,14 @@ impl Radius {
     ///   let mut radius = Radius::new_with_options(Some("/bin/sh"), &options);
     /// ```
     pub fn new_with_options<T: AsRef<str>>(filename: Option<T>, options: &[RadiusOption]) -> Self {
+        Self::try_new_with_options(filename, options).expect("failed to initialize Radius")
+    }
+
+    /// Initialize Radius while propagating radare2 and metadata errors.
+    pub fn try_new_with_options<T: AsRef<str>>(
+        filename: Option<T>,
+        options: &[RadiusOption],
+    ) -> R2Result<Self> {
         let mut argv = vec!["-2"];
         let mut eval_max = 256;
         let mut solver_timeout = None;
@@ -146,8 +154,8 @@ impl Radius {
             None
         };
 
-        let mut r2api = R2Api::new(filename, args);
-        r2api.set_option("io.cache", "true").unwrap();
+        let mut r2api = R2Api::try_new(filename, args)?;
+        r2api.set_option("io.cache", "true")?;
 
         let arch = &r2api.info.bin.arch;
 
@@ -178,27 +186,24 @@ impl Radius {
         };
 
         if !options.contains(&RadiusOption::Syscalls(false)) {
-            let syscalls = r2api.get_syscalls().unwrap();
+            let syscalls = r2api.get_syscalls()?;
             if let Some(sys) = syscalls.first() {
                 processor.traps.insert(sys.swi, indirect);
             }
-            for sys in &syscalls {
-                processor.syscalls.insert(sys.num, sys.to_owned());
+            for sys in syscalls {
+                processor.syscalls.insert(sys.num, sys);
             }
         }
 
-        let _libs = if options.contains(&RadiusOption::LoadLibs(true)) {
-            r2api.load_libraries(&paths).unwrap()
-        } else {
-            vec![]
-        };
-
-        // this is weird, idk
-        if use_sims {
-            Radius::register_sims(&mut r2api, &mut processor, sim_all);
+        if options.contains(&RadiusOption::LoadLibs(true)) {
+            r2api.load_libraries(&paths)?;
         }
 
-        Radius {
+        if use_sims {
+            Radius::register_sims(&mut r2api, &mut processor, sim_all)?;
+        }
+
+        Ok(Radius {
             r2api,
             processor,
             eval_max,
@@ -206,7 +211,7 @@ impl Radius {
             check,
             debug,
             strict,
-        }
+        })
     }
 
     /// Initialized state at the provided function address with an initialized stack
@@ -443,17 +448,17 @@ impl Radius {
     }
 
     // internal method to register import sims
-    fn register_sims(r2api: &mut R2Api, processor: &mut Processor, sim_all: bool) {
+    fn register_sims(r2api: &mut R2Api, processor: &mut Processor, sim_all: bool) -> R2Result<()> {
         let sims = get_sims();
-        let files = r2api.get_files().unwrap();
+        let files = r2api.get_files()?;
 
         for file in files {
             if file.uri.starts_with("null://") {
                 continue;
             }
 
-            r2api.set_file_fd(file.fd);
-            let symbols = r2api.get_imports().unwrap();
+            r2api.try_set_file_fd(file.fd)?;
+            let symbols = r2api.get_imports()?;
             let mut symmap: HashMap<String, u64> = HashMap::new();
 
             for symbol in symbols {
@@ -469,12 +474,12 @@ impl Radius {
             }
 
             if sim_all {
-                for name in symmap.keys() {
+                for (name, addr) in symmap {
                     // we are gonna go with zero by default
                     processor.sims.insert(
-                        symmap[name],
+                        addr,
                         Sim {
-                            symbol: name.to_owned(),
+                            symbol: name,
                             function: zero,
                             arguments: 0,
                         },
@@ -484,7 +489,7 @@ impl Radius {
         }
 
         // back to main file
-        r2api.set_file_fd(3);
+        r2api.try_set_file_fd(3)
     }
 
     /// Register a trap to call the provided `SimMethod`
