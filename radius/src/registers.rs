@@ -37,7 +37,6 @@ pub struct Registers {
     pub indexes: Shared<Vec<Register>>,
     pub values: Vec<Value>,
     pub pc: Option<Register>,
-    // clear_upper: bool
 }
 
 impl Registers {
@@ -90,13 +89,22 @@ impl Registers {
             indexes: Shared::default(),
             values: vec![],
             pc: None,
-            // clear_upper
         };
 
         let mut bounds_map: HashMap<Bounds, usize> = HashMap::new();
         for reg in reg_info.reg_info {
             let mut bounds = Bounds {
-                tstr: reg.type_str.to_owned(),
+                // x86 vector views and the MMX aliases of x87 registers live
+                // in the floating-point arena, even with separate profile types.
+                tstr: if r2api.info.bin.arch == "x86"
+                    && matches!(
+                        reg.type_str.as_str(),
+                        "vec64" | "vec128" | "vec256" | "vec512"
+                    ) {
+                    "fpu".into()
+                } else {
+                    reg.type_str.clone()
+                },
                 start: reg.offset,
                 end: reg.offset.wrapping_add(reg.size),
                 size: reg.size,
@@ -228,10 +236,13 @@ impl Registers {
         let reg1 = &self.indexes[r1];
         let reg2 = &self.indexes[r2];
 
+        if reg1.value_index != reg2.value_index {
+            return false;
+        }
         let start1 = reg1.reg_info.offset;
         let start2 = reg2.reg_info.offset;
-        let end1 = reg1.reg_info.offset + reg1.reg_info.size;
-        let end2 = reg2.reg_info.offset + reg2.reg_info.size;
+        let end1 = start1.saturating_add(reg1.reg_info.size);
+        let end2 = start2.saturating_add(reg2.reg_info.size);
 
         start2 >= start1 && end2 <= end1
     }
@@ -258,70 +269,42 @@ impl Registers {
         }
 
         let size = register.reg_info.size;
-        if size == register.bounds.size {
-            if size <= 64 {
-                self.values[register.value_index] = value.slice(size - 1, 0);
-            } else {
-                // need to prevent size > 64 from becoming a u64
-                let bv = self.solver.to_bv(&value, size as u32);
-                let v = Value::Symbolic(bv, value.get_taint());
-                self.values[register.value_index] = v;
-            }
-        } else if size == 32 {
-            // this sux
-            self.values[register.value_index] = value.slice(size - 1, 0).uext(&vc(32));
-        } else {
-            let bound_size = register.bounds.size as u32;
-            let offset = register.reg_info.offset - register.bounds.start;
-            let old_value = &self.values[register.value_index];
-
-            let mut new_sym;
-            let mut old_sym;
-            let taint;
-
-            // TODO this may cause huge amounts of overtainting, maybe just use new
-            // im pulling trig and just using new, the downside of not is too high
-            match (value, old_value.to_owned()) {
-                (Value::Concrete(new, t1), Value::Concrete(old, _t2)) => {
-                    let new_mask = (1 << size) - 1;
-                    let mask = !(new_mask << offset);
-                    let new_value = (old & mask) + ((new & new_mask) << offset);
-                    self.values[register.value_index] = Value::Concrete(new_value, t1);
-                    return;
+        let width = register.bounds.size;
+        let offset = register.reg_info.offset - register.bounds.start;
+        let slot = &mut self.values[register.value_index];
+        let clear_upper = size == 32
+            && width == 64
+            && offset == 0
+            && register.reg_info.type_str == "gpr"
+            && matches!(self.r2api.info.bin.arch.as_str(), "x86" | "arm");
+        if size == width || clear_upper {
+            *slot = match value {
+                Value::Concrete(n, t) if width <= 64 => Value::Concrete(n, t).slice(size - 1, 0),
+                _ => {
+                    let bits = self.solver.to_bv(&value, size as u32);
+                    let bits = if clear_upper { bits.uext(32) } else { bits };
+                    Value::Symbolic(bits, value.get_taint())
                 }
-                (Value::Concrete(new, t1), Value::Symbolic(old, _t2)) => {
-                    new_sym = self.solver.bvv(new, size as u32);
-                    old_sym = old;
-                    taint = t1;
-                }
-                (Value::Symbolic(new, t1), Value::Concrete(old, _t2)) => {
-                    old_sym = self.solver.bvv(old, bound_size);
-                    new_sym = new;
-                    taint = t1;
-                }
-                (Value::Symbolic(new, t1), Value::Symbolic(old, _t2)) => {
-                    old_sym = old;
-                    new_sym = new;
-                    taint = t1;
-                }
-            }
-
-            new_sym = new_sym.slice(size as u32 - 1, 0);
-            old_sym = old_sym.slice(bound_size - 1, 0);
-
-            let mut new_value;
-
-            if offset > 0 {
-                new_value = new_sym.concat(&old_sym.slice((offset - 1) as u32, 0));
-                let new_off = offset as u32 + size as u32;
-                if bound_size - new_off > 0 {
-                    new_value = old_sym.slice(bound_size - 1, new_off).concat(&new_value);
-                }
-            } else {
-                new_value = old_sym.slice(bound_size - 1, size as u32).concat(&new_sym);
-            }
-
-            self.values[register.value_index] = Value::Symbolic(new_value, taint);
+            };
+            return;
         }
+
+        // A partial write retains the untouched fields, including their taint.
+        let taint = slot.get_taint() | value.get_taint();
+        if let (Value::Concrete(old, _), Value::Concrete(new, _)) = (&*slot, &value) {
+            let mask = (1u64 << size) - 1;
+            *slot = Value::Concrete((old & !(mask << offset)) | ((new & mask) << offset), taint);
+            return;
+        }
+        let old = self.solver.to_bv(slot, width as u32);
+        let mut updated = self.solver.to_bv(&value, size as u32);
+        if offset != 0 {
+            updated = updated.concat(&old.slice(offset as u32 - 1, 0));
+        }
+        let end = offset + size;
+        if end < width {
+            updated = old.slice(width as u32 - 1, end as u32).concat(&updated);
+        }
+        *slot = Value::Symbolic(updated, taint);
     }
 }
