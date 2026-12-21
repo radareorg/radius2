@@ -143,7 +143,7 @@ impl<R: Borrow<Btor> + Clone> BV<R> {
     pub fn from_i64(btor: R, i: i64, width: u32) -> Self {
         let low_bits = (i & 0xFFFF_FFFF) as i32;
         let high_bits = (i >> 32) as i32;
-        if width <= 32 {
+        if width <= 32 || i == i64::from(low_bits) {
             Self::from_i32(btor, low_bits, width)
         } else {
             let bv64 = Self::from_i32(btor.clone(), high_bits, 32)
@@ -163,7 +163,7 @@ impl<R: Borrow<Btor> + Clone> BV<R> {
     pub fn from_u64(btor: R, u: u64, width: u32) -> Self {
         let low_bits = (u & 0xFFFF_FFFF) as u32;
         let high_bits = (u >> 32) as u32;
-        if width <= 32 {
+        if width <= 32 || high_bits == 0 {
             Self::from_u32(btor, low_bits, width)
         } else {
             let bv64 = Self::from_u32(btor.clone(), high_bits, 32)
@@ -1501,5 +1501,27 @@ fn unsigned_width_and_model_conversions() {
     );
     for bits in ["".into(), "2".into(), "0".repeat(65)] {
         assert_eq!(BVSolution::from_01x_str(bits).as_u64(), None);
+    }
+}
+
+#[test]
+fn small_constants_extend_to_the_requested_width() {
+    let btor = std::rc::Rc::new(Btor::new());
+    for width in [1, 8, 31, 32, 33, 63, 64, 65, 128] {
+        let mask = u128::MAX >> (128 - width);
+        for n in [0, 1, i32::MAX as u64, u32::MAX as u64, 1 << 32, u64::MAX] {
+            let bits = BV::from_u64(btor.clone(), n, width)
+                .as_binary_str()
+                .unwrap();
+            assert_eq!(bits.len(), width as usize);
+            assert_eq!(u128::from_str_radix(&bits, 2).unwrap(), n as u128 & mask);
+        }
+        for n in [-1, i32::MIN as i64, i32::MIN as i64 - 1, i64::MIN] {
+            let bits = BV::from_i64(btor.clone(), n, width)
+                .as_binary_str()
+                .unwrap();
+            assert_eq!(bits.len(), width as usize);
+            assert_eq!(u128::from_str_radix(&bits, 2).unwrap(), n as u128 & mask);
+        }
     }
 }
