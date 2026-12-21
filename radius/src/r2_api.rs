@@ -504,18 +504,36 @@ fn parse_json<T: DeserializeOwned>(cmd: &str, response: &str) -> R2Result<T> {
 }
 
 pub fn hex_encode(data: &[u8]) -> String {
-    data.iter()
-        .map(|d| format!("{:02x}", *d))
-        .collect::<Vec<_>>()
-        .join("")
-}
-
-pub fn hex_decode(data: &str) -> Vec<u8> {
-    let mut result = Vec::with_capacity(data.len());
-    for i in 0..data.len() / 2 {
-        result.push(u8::from_str_radix(&data[2 * i..2 * i + 2], 16).unwrap());
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut result = String::with_capacity(data.len() * 2);
+    for &byte in data {
+        result.push(HEX[usize::from(byte >> 4)] as char);
+        result.push(HEX[usize::from(byte & 15)] as char);
     }
     result
+}
+
+/// Decode a radare2 hex response, ignoring surrounding whitespace.
+pub fn try_hex_decode(data: &str) -> R2Result<Vec<u8>> {
+    let (pairs, tail) = data.trim().as_bytes().as_chunks::<2>();
+    if !tail.is_empty() {
+        return Err("odd number of hexadecimal digits".into());
+    }
+    let mut result = Vec::with_capacity(pairs.len());
+    for &[high, low] in pairs {
+        let digit = |byte: u8| {
+            char::from(byte)
+                .to_digit(16)
+                .ok_or("invalid hexadecimal digit")
+        };
+        result.push(((digit(high)? << 4) | digit(low)?) as u8);
+    }
+    Ok(result)
+}
+
+/// Compatibility helper for trusted instruction text.
+pub fn hex_decode(data: &str) -> Vec<u8> {
+    try_hex_decode(data).expect("invalid instruction bytes")
 }
 
 #[derive(Clone)]
@@ -629,7 +647,7 @@ impl R2Api {
 
     pub fn get_shellcode(&mut self, cmd: &str) -> R2Result<Vec<u8>> {
         let result = self.ccmd(&format!("gr;gi exec;gc cmd={};g", cmd))?;
-        Ok(hex_decode(&result))
+        try_hex_decode(&result)
     }
 
     /*
@@ -816,7 +834,7 @@ impl R2Api {
         Ok(result
             .trim()
             .split('\n')
-            .map(|x| u64::from_str_radix(&x[2..], 16).unwrap_or_default())
+            .filter_map(|line| u64::from_str_radix(line.trim().strip_prefix("0x")?, 16).ok())
             .filter(|x| *x != 0)
             .collect())
     }
@@ -836,7 +854,7 @@ impl R2Api {
                 Err("no ret instruction".to_owned())
             }
         } else {
-            Ok(ret[0..ret.len() - 1].to_owned())
+            Ok(ret.trim_end().to_owned())
         }
     }
 
@@ -857,13 +875,15 @@ impl R2Api {
     pub fn get_syscall_str(&mut self, sys_num: u64) -> R2Result<String> {
         let cmd = format!("asl {}", sys_num);
         let ret = self.ccmd(cmd.as_str())?;
-        Ok(ret[0..ret.len() - 1].to_owned())
+        Ok(ret.trim_end().to_owned())
     }
 
     pub fn get_syscall_num(&mut self, sys_str: &str) -> R2Result<u64> {
         let cmd = format!("asl {}", sys_str);
         let ret = self.ccmd(cmd.as_str())?;
-        Ok(ret[0..ret.len() - 1].parse::<u64>().unwrap())
+        ret.trim()
+            .parse::<u64>()
+            .map_err(|e| format!("invalid syscall number: {e}"))
     }
 
     pub fn get_syscalls(&mut self) -> R2Result<Vec<Syscall>> {
@@ -1031,13 +1051,13 @@ impl R2Api {
     pub fn assemble(&mut self, instruction: &str) -> R2Result<Vec<u8>> {
         let cmd = format!("pa {}", instruction);
         let hexpairs = self.ccmd(cmd.as_str())?;
-        Ok(hex_decode(&hexpairs))
+        try_hex_decode(&hexpairs)
     }
 
     pub fn read(&mut self, addr: u64, length: usize) -> R2Result<Vec<u8>> {
         let cmd = format!("p8 {} @ {}", length, addr);
         let out = self.cmd(cmd.as_str())?;
-        Ok(hex_decode(&out))
+        try_hex_decode(&out)
     }
 
     pub fn write(&mut self, addr: u64, data: Vec<u8>) {
@@ -1061,11 +1081,14 @@ impl R2Api {
                 }
             }
         }
-        if val.len() > 3 {
-            r2_result(u64::from_str_radix(&val[2..val.len() - 1], 16))
-        } else {
-            Ok(0) // to be consistent with r2?
+        let val = val.trim();
+        if val.is_empty() {
+            return Ok(0);
         }
+        let digits = val
+            .strip_prefix("0x")
+            .ok_or_else(|| format!("invalid address {val:?}"))?;
+        u64::from_str_radix(digits, 16).map_err(|e| format!("invalid address {val:?}: {e}"))
     }
 
     pub fn get_files(&mut self) -> R2Result<Vec<File>> {
@@ -1194,5 +1217,17 @@ fn json_responses_include_command_context() {
     for response in ["", "{", "[]"] {
         let error = parse_json::<u64>("ij", response).unwrap_err();
         assert!(error.contains("ij"));
+    }
+}
+
+#[test]
+fn hex_responses_round_trip_and_reject_malformed_input() {
+    let bytes: Vec<_> = (0..=255).collect();
+    let encoded = hex_encode(&bytes);
+    assert_eq!(encoded.len(), 512);
+    assert_eq!(try_hex_decode(&encoded), Ok(bytes));
+    assert_eq!(try_hex_decode(" 0AfF\r\n"), Ok(vec![10, 255]));
+    for bad in ["abc", "aaZZ", "0é0"] {
+        assert!(try_hex_decode(bad).is_err());
     }
 }
