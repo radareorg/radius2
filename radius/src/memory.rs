@@ -609,7 +609,8 @@ impl Memory {
             let caddr = (addr & mask).saturating_add(size.saturating_mul(count));
             let mut offset = (addr & not_mask) * (count == 0) as u64;
 
-            let mem = if let Some(m) = self.mem.get_mut(&caddr) {
+            // Resolve copy-on-write once per page, outside the byte loop.
+            let mem: &mut [Value] = if let Some(m) = self.mem.get_mut(&caddr) {
                 m
             } else {
                 let mut newmem = vec![Value::Concrete(0, 0); READ_CACHE];
