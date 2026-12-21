@@ -236,7 +236,8 @@ impl Solver {
     fn query(&self, models: bool) -> Query<'_> {
         let restore = models.then(|| self.btor.model_gen());
         if models {
-            self.enable_model(true);
+            // Boolector computes unasserted terms on demand in btor_model_get_bv_aux.
+            self.btor.set_opt(BtorOption::ModelGen(ModelGen::Asserted));
         }
         self.btor.push(1);
         let scope = Query {
@@ -751,4 +752,26 @@ fn cloned_scopes_release_native_levels_once() {
     sibling.pop();
     assert_eq!(solver.failure(), None);
     assert_eq!(sibling.check(), SolverResult::Sat);
+}
+
+#[test]
+fn scoped_models_evaluate_unasserted_terms_on_demand() {
+    let mut solver = Solver::default();
+    let x = solver.bv("assigned", 8);
+    let y = solver.bv("free", 8);
+    let sum = x.add(&y);
+    solver.assert_bv(&x._eq(&solver.bvv(7, 8)));
+    solver.enable_model(true);
+    let (a, b) = solver
+        .with_model(|| {
+            (
+                y.get_a_solution().as_u64().unwrap(),
+                sum.get_a_solution().as_u64().unwrap(),
+            )
+        })
+        .unwrap();
+    assert_eq!(b, (a + 7) & 255);
+    assert!(matches!(solver.btor.model_gen(), ModelGen::All));
+    solver.assert_bv(&y._eq(&solver.bvv(255, 8)));
+    assert_eq!(solver.evaluate(&sum), Some(Value::Concrete(6, 0)));
 }
