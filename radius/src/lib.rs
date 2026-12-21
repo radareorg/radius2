@@ -15,6 +15,7 @@ pub mod r2_api;
 pub mod radius;
 /// Registers and their values for a given state
 pub mod registers;
+pub mod shared;
 /// Simulated libc functions and syscalls
 pub mod sims;
 /// Utilities for using the SMT solver to evaluate symbolic values

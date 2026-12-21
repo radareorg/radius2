@@ -1,4 +1,5 @@
 use crate::r2_api::{is_sbpf_arch, AliasInfo, R2Api, RegisterInfo};
+use crate::shared::Shared;
 use crate::solver::Solver;
 use crate::value::{vc, Value};
 use std::collections::HashMap;
@@ -31,9 +32,9 @@ pub struct Register {
 pub struct Registers {
     pub solver: Solver,
     pub r2api: R2Api,
-    pub aliases: HashMap<String, AliasInfo>,
-    pub regs: HashMap<String, Register>,
-    pub indexes: Vec<Register>,
+    pub aliases: Shared<HashMap<String, AliasInfo>>,
+    pub regs: Shared<HashMap<String, Register>>,
+    pub indexes: Shared<Vec<Register>>,
     pub values: Vec<Value>,
     pub pc: Option<Register>,
     // clear_upper: bool
@@ -86,9 +87,9 @@ impl Registers {
         let mut registers = Registers {
             solver: btor.clone(),
             r2api: r2api.clone(),
-            aliases: HashMap::new(),
-            regs: HashMap::new(),
-            indexes: vec![],
+            aliases: Shared::default(),
+            regs: Shared::default(),
+            indexes: Shared::default(),
             values: vec![],
             pc: None,
             // clear_upper

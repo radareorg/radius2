@@ -772,3 +772,22 @@ fn breakpoints_check_each_result_once_and_preserve_pending_merges() {
     assert_eq!(all[0].pid, 1);
     assert!(radius.processor.merges.is_empty());
 }
+
+#[test]
+fn cloned_registers_share_metadata_until_edited() {
+    use crate::{vc, Radius};
+    let mut state = Radius::new("../tests/hello").entry_state();
+    state.registers.set("rax", vc(12));
+    let mut copy = state.clone();
+    assert!(std::ptr::eq(
+        &*state.registers.indexes,
+        &*copy.registers.indexes
+    ));
+    copy.registers.set("rax", vc(34));
+    assert_eq!(state.registers.get("rax"), vc(12));
+    assert!(std::ptr::eq(&*state.registers.regs, &*copy.registers.regs));
+    copy.registers.regs.remove("rax");
+    copy.registers.aliases.clear();
+    assert!(state.registers.regs.contains_key("rax"));
+    assert!(state.registers.aliases.contains_key("PC"));
+}
