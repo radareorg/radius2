@@ -2,11 +2,14 @@
 //! state pruning is involved. Width 1 is reserved for predicates.
 use boolector::option::{BtorOption, ModelGen};
 use boolector::{Btor, SolverResult, BV};
+use radius2::WideValue;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::rc::Rc;
 use std::time::Duration;
+
+const MAX_WIDTH: u32 = 512;
 
 type Term = BV<Rc<Btor>>;
 type Result<T> = std::result::Result<T, String>;
@@ -48,10 +51,10 @@ impl<'a> Query<'a> {
     }
     fn width(&mut self) -> Result<u32> {
         let bits = self.number()?;
-        if (2..=64).contains(&bits) {
+        if (2..=MAX_WIDTH).contains(&bits) {
             Ok(bits)
         } else {
-            Err("expected width 2..64".into())
+            Err(format!("expected width 2..{MAX_WIDTH}"))
         }
     }
     fn sort(&mut self) -> Result<u32> {
@@ -81,16 +84,11 @@ impl<'a> Query<'a> {
         let op = self.next()?;
         let value = match op {
             "_" => {
-                let n = self
-                    .next()?
-                    .strip_prefix("bv")
-                    .and_then(|s| s.parse::<u64>().ok())
-                    .ok_or("invalid numeral")?;
+                let digits = self.next()?.strip_prefix("bv").ok_or("invalid numeral")?;
                 let w = self.width()?;
-                if w < 64 && n >= 1u64 << w {
-                    return Err("numeral out of range".into());
-                }
-                BV::from_u64(self.solver.clone(), n, w)
+                let n =
+                    WideValue::from_decimal(w, digits).ok_or("invalid or out-of-range numeral")?;
+                BV::from_hex_str(self.solver.clone(), &n.hex(), w)
             }
             "(" => {
                 self.eat("_")?;
@@ -102,7 +100,7 @@ impl<'a> Query<'a> {
                 let w = a.get_width();
                 match kind {
                     "extract" if low < n && n < w => a.slice(n, low),
-                    "zero_extend" if w > 1 && n <= 64 - w => a.uext(n),
+                    "zero_extend" if w > 1 && n <= MAX_WIDTH - w => a.uext(n),
                     _ => return Err("invalid indexed operator".into()),
                 }
             }
@@ -125,7 +123,7 @@ impl<'a> Query<'a> {
                         let b = self.term(depth + 1)?;
                         let v = b.get_width();
                         match op {
-                            "concat" if w > 1 && v > 1 && w + v <= 64 => a.concat(&b),
+                            "concat" if w > 1 && v > 1 && w + v <= MAX_WIDTH => a.concat(&b),
                             _ if w != v => return Err("sort mismatch".into()),
                             "=" => a._eq(&b),
                             "distinct" => a._ne(&b),
@@ -211,15 +209,15 @@ impl<'a> Query<'a> {
                 let mut model = BTreeMap::new();
                 for name in &self.inputs {
                     let x = &self.names[name];
-                    let n = x.get_a_solution().as_u64().ok_or("model unavailable")?;
-                    model.insert(
-                        name,
-                        format!(
-                            "0x{:0width$x}",
-                            n,
-                            width = (x.get_width() as usize).div_ceil(4)
-                        ),
-                    );
+                    let solution = x.get_a_solution();
+                    let mut hex = String::from("0x");
+                    for nibble in solution.as_01x_str().as_bytes().rchunks(4).rev() {
+                        let n = nibble
+                            .iter()
+                            .fold(0usize, |n, b| (n << 1) | usize::from(*b == b'1'));
+                        hex.push(b"0123456789abcdef"[n] as char);
+                    }
+                    model.insert(name, hex);
                 }
                 json!({"status":"sat","model":model})
             }
@@ -310,8 +308,28 @@ mod tests {
     }
 
     #[test]
+    fn wide_literals_and_models_keep_all_bits() {
+        for w in [65, 128, 256, 512] {
+            let query = format!("(set-logic QF_BV) (declare-const x (_ BitVec {w})) (assert (= (bvadd x (_ bv1 {w})) (_ bv0 {w}))) (check-sat)");
+            let answers = solve(&query).unwrap();
+            let digits = if w == 65 {
+                format!("1{}", "f".repeat(16))
+            } else {
+                "f".repeat(w / 4)
+            };
+            assert_eq!(answers[0]["model"]["x"], format!("0x{digits}"));
+        }
+        let query = format!("(set-logic QF_BV) (declare-const x (_ BitVec 128)) (assert (= x (_ bv{} 128))) (check-sat)",u128::MAX);
+        assert_eq!(
+            solve(&query).unwrap()[0]["model"]["x"],
+            format!("0x{:x}", u128::MAX)
+        );
+    }
+
+    #[test]
     fn malformed_queries_are_errors() {
         for body in [
+            "(declare-const x (_ BitVec 513))",
             "(assert (_ bv1 32))",
             "(assert (= (_ bv1 32) (_ bv1 64)))",
             "(assert (= true (_ bv1 2)))",

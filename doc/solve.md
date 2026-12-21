@@ -52,12 +52,12 @@ default. If a target run encounters an inconclusive solver result, an
 incomplete address enumeration, or an unsupported scalar width, it exits
 with code 3. With `-j` it prints an object such as
 `{"status":"unknown","reason":"solver_unknown"}`. Other reasons are
-`enumeration_limit` and `unsupported_width`. Profiling goes to stderr.
+`enumeration_limit`, `unsupported_width`, `unsupported_esil` and `register_io`. Profiling goes to stderr.
 
 ## Accepted syntax
 
 - Use `declare-const` and zero-argument `define-fun` for `(_ BitVec N)`
-  with widths 2 through 64. Use unsigned decimal numerals `(_ bvVALUE N)`.
+  with widths 2 through 512. Use unsigned decimal numerals `(_ bvVALUE N)`.
   Names start with an ASCII letter followed by letters, digits or underscores.
 - Use `assert` for Boolean terms. Predicates use `true`, `false`, `not`,
   binary `and`, `or`, `=`, `distinct` and signed or unsigned comparisons
