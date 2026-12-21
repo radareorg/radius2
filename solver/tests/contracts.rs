@@ -58,3 +58,70 @@ fn strict_order_conflicts_need_no_decisions() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn mixed_symbolic_predicates_match_all_small_input_pairs() -> Result<(), Error> {
+    let s = Solver::new();
+    let x = s.variable("x", 4)?;
+    let y = s.variable("y", 4)?;
+    let sum = x.add(&y)?;
+    let diff = x.sub(&y)?;
+    let predicates = [
+        x.ult(&y)?,
+        y.slt(&x)?,
+        sum.ulte(&diff)?,
+        diff.sgte(&sum)?,
+        x.eq(&y)?,
+        x.shl(&y)?.eq(&sum)?,
+        y.ror(&x)?.ugt(&x)?,
+        x.xor(&y)?.slt(&sum)?,
+    ];
+    // Each table row is the truth pattern of eight predicates. The
+    // unachievable patterns test proofs of unsatisfiability as well.
+    let pattern = |a: u64, b: u64| {
+        let sum = (a + b) & 15;
+        let diff = a.wrapping_sub(b) & 15;
+        let rotate = ((b | (b << 4)) >> (a % 4)) & 15;
+        [
+            a < b,
+            (b ^ 8) < (a ^ 8),
+            sum <= diff,
+            (diff ^ 8) >= (sum ^ 8),
+            a == b,
+            ((a << b) & 15) == sum,
+            rotate > a,
+            (a ^ b ^ 8) < (sum ^ 8),
+        ]
+        .into_iter()
+        .rev()
+        .fold(0usize, |p, bit| p * 2 + usize::from(bit))
+    };
+    let mut possible = [false; 256];
+    for a in 0..16 {
+        for b in 0..16 {
+            possible[pattern(a, b)] = true;
+        }
+    }
+    for (row, exists) in possible.into_iter().enumerate() {
+        let assumptions: Vec<_> = predicates
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                if row & (1 << i) == 0 {
+                    p.not()
+                } else {
+                    p.clone()
+                }
+            })
+            .collect();
+        match s.check_assuming(&assumptions)? {
+            Outcome::Sat(model) => {
+                assert!(exists);
+                assert_eq!(pattern(model.u64(&x).unwrap(), model.u64(&y).unwrap()), row);
+            }
+            Outcome::Unsat => assert!(!exists, "row {row}"),
+            Outcome::Unknown(reason) => panic!("row {row}: {reason:?}"),
+        }
+    }
+    Ok(())
+}
