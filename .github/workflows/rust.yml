@@ -22,6 +22,14 @@ jobs:
       run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt
     - name: Check formatting
       run: cargo fmt --all -- --check
+    - name: Test the standalone Rust solver without native compilers
+      env:
+        CARGO_HOME: ${{ runner.temp }}/solver-cargo-home
+        CC: /nonexistent/cc
+        CXX: /nonexistent/cxx
+      run: |
+        cp -R solver "$RUNNER_TEMP/solver"
+        cargo test --offline --manifest-path "$RUNNER_TEMP/solver/Cargo.toml"
     - name: Lint the workspace
       run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
