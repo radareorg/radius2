@@ -326,18 +326,6 @@ pub fn div_by_zero_checked(
     }
 }
 
-/// r2 float binops propagate the NaN of src first, then dst
-#[inline]
-pub fn float_nan_or(s: f64, d: f64, res: f64) -> f64 {
-    if s.is_nan() {
-        s
-    } else if d.is_nan() {
-        d
-    } else {
-        res
-    }
-}
-
 pub fn conditional_set(state: &State, value: Value, prev: Value) -> Value {
     match &state.condition {
         Some(cond) => state
@@ -442,23 +430,6 @@ pub fn pop_concrete(state: &mut State, set_size: bool, sign_ext: bool) -> u64 {
         Value::Concrete(val, _t) => *val,
         Value::Symbolic(_val, _t) => state.solver.evalcon_to_u64(&value).unwrap_or_default(),
     }
-}
-
-#[inline]
-pub fn get_stack_taint(state: &mut State, n: usize) -> u64 {
-    let mut taint = 0;
-    for _ in 0..n {
-        let arg = pop_value(state, false, false);
-        taint |= arg.get_taint();
-        push_value(state, arg);
-    }
-    taint
-}
-
-#[inline]
-pub fn pop_double(state: &mut State) -> f64 {
-    let value = pop_concrete(state, false, false);
-    f64::from_bits(value)
 }
 
 #[inline]
@@ -934,16 +905,11 @@ pub fn do_operation(state: &mut State, operation: &Operations) {
         | Operations::FloatLessThanEq => float_binary(state, operation),
         // 'a,n,m,F*+' is m * n + a
         Operations::FloatMultiplyAdd => {
-            let t = get_stack_taint(state, 3);
-            let m = pop_double(state);
-            let n = pop_double(state);
-            let a = pop_double(state);
-            let res = if a.is_nan() {
-                a
-            } else {
-                float_nan_or(m, n, m.mul_add(n, a))
-            };
-            push_value(state, Value::Concrete(f64::to_bits(res), t));
+            let [m, n, a] = std::array::from_fn(|_| pop_value(state, false, false));
+            let taint = m.get_taint() | n.get_taint() | a.get_taint();
+            let [x, y, z] = [m, n, a].map(|v| state.solver.to_bv(&v, 64));
+            let bits = Format::DOUBLE.fused(&x, &y, &z, &state.bvv(0, 2));
+            push_value(state, Value::Symbolic(bits, taint).try_con());
         }
         Operations::NaN | Operations::FloatNegate => {
             let val = pop_value(state, false, false);

@@ -286,6 +286,55 @@ impl Format {
         exp.ugte(&num(&exp, 1075)).cond_bv(x, &sign.concat(&value))
     }
 
+    /// Multiply and accumulate before rounding. Keep the entire product
+    /// through cancellation, then reduce to guard, round and sticky bits.
+    pub(crate) fn fused(self, x: &B, y: &B, z: &B, mode: &B) -> B {
+        let f = self.frac;
+        let a = self.unpack(x);
+        let b = self.unpack(y);
+        let c = self.unpack(z);
+        let sign = a.sign.xor(&b.sign);
+        let product = a.sig.uext(f + 1).mul(&b.sig.uext(f + 1));
+        let high = bit(&product, 2 * f + 1);
+        let pe = a
+            .exp
+            .add(&b.exp)
+            .sub(&num(&a.exp, self.bias()))
+            .add(&unsigned(&high, a.exp.get_width()));
+        let p = product.uext(1).concat(&make_bv(x, 0, 3));
+        let p = high.cond_bv(&p, &p.sll(&num(&p, 1)));
+        let q = c.sig.uext(1).concat(&make_bv(x, 0, f + 4));
+        let product_zero = a.zero.or(&b.zero);
+        let swap = product_zero.or(&c
+            .zero
+            .not()
+            .and(&pe.slt(&c.exp).or(&pe._eq(&c.exp).and(&p.ult(&q)))));
+        let exp = swap.cond_bv(&c.exp, &pe);
+        let diff = exp.sub(&swap.cond_bv(&pe, &c.exp));
+        let large = swap.cond_bv(&q, &p);
+        let small = jam(&swap.cond_bv(&p, &q), &diff);
+        let opposite = sign.xor(&c.sign);
+        let difference = large.sub(&small);
+        let (norm, lower) = normalize(difference.clone(), exp.clone(), 2 * f + 4);
+        let sig = opposite.cond_bv(&norm, &large.add(&small));
+        let sig = jam(&sig, &num(&sig, u64::from(f + 1))).slice(f + 4, 0);
+        let negative = swap.cond_bv(&c.sign, &sign);
+        let negative = opposite
+            .and(&difference.redor().not())
+            .cond_bv(&mode._eq(&num(mode, 1)), &negative);
+        let rounded = self.round(&negative, &opposite.cond_bv(&lower, &exp), &sig, mode);
+        let inf = self.infinity(x);
+        let pinf = a.inf.or(&b.inf);
+        let invalid = pinf.and(&product_zero.or(&c.inf.and(&opposite)));
+        let infinite = sign.concat(&inf.slice(self.exp + f - 1, 0));
+        let out = pinf.cond_bv(&infinite, &c.inf.cond_bv(z, &rounded));
+        let quiet = num(x, 1 << (f - 1));
+        let out = invalid.cond_bv(&inf.or(&quiet), &out);
+        let out = b.nan.cond_bv(&y.or(&quiet), &out);
+        let out = a.nan.cond_bv(&x.or(&quiet), &out);
+        c.nan.cond_bv(&z.or(&quiet), &out)
+    }
+
     pub(crate) fn binary(self, op: Op, x: &B, y: &B, mode: &B) -> B {
         let f = self.frac;
         let a = self.unpack(x);
@@ -507,6 +556,40 @@ fn unary_operations_match_numeric_boundaries() {
                 Format::integer_to_double(&raw, signed).as_u64(),
                 Some(expected.to_bits())
             );
+        }
+    }
+}
+
+#[test]
+fn fused_product_rounds_once_after_cancellation() {
+    let s = crate::solver::Solver::default();
+    let cases = [
+        0.,
+        -0.,
+        1.,
+        -1.,
+        1. + f64::EPSILON,
+        1. - f64::EPSILON,
+        f64::from_bits(1),
+        f64::MIN_POSITIVE,
+        f64::MAX,
+        f64::INFINITY,
+    ];
+    for a in cases {
+        for b in cases {
+            for c in cases {
+                let [x, y, z] = [a, b, c].map(|v| s.bvv(v.to_bits(), 64));
+                let bits = Format::DOUBLE
+                    .fused(&x, &y, &z, &s.bvv(0, 2))
+                    .as_u64()
+                    .unwrap();
+                let expected = a.mul_add(b, c);
+                if expected.is_nan() {
+                    assert!(f64::from_bits(bits).is_nan())
+                } else {
+                    assert_eq!(bits, expected.to_bits(), "{a} * {b} + {c}");
+                }
+            }
         }
     }
 }
