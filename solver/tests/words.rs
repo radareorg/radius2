@@ -93,3 +93,80 @@ fn signed_extension_and_non_byte_widths() -> Result<(), Error> {
     assert_eq!(m.u64(&x.uext(5)?), Some(5));
     Ok(())
 }
+
+#[test]
+fn exhaustive_division_shifts_and_rotations() -> Result<(), Error> {
+    for w in 1..=5 {
+        let s = Solver::new();
+        let a = s.variable("a", w)?;
+        let b = s.variable("b", w)?;
+        let (q, r) = a.udiv_rem(&b)?;
+        let (sq, sr) = a.sdiv_rem(&b)?;
+        let terms = [
+            q,
+            r,
+            sq,
+            sr,
+            a.shl(&b)?,
+            a.lshr(&b)?,
+            a.ashr(&b)?,
+            a.rol(&b)?,
+            a.ror(&b)?,
+        ];
+        let sign = 1u64 << (w - 1);
+        let mask = 2 * sign - 1;
+        let signed = |n: u64| ((n ^ sign) as i64) - sign as i64;
+        for x in 0..=mask {
+            for y in 0..=mask {
+                let fixed = [a.eq(&s.constant(x, w)?)?, b.eq(&s.constant(y, w)?)?];
+                let Outcome::Sat(m) = s.check_assuming(&fixed)? else {
+                    panic!()
+                };
+                let (sx, sy) = (signed(x), signed(y));
+                let shift = y as usize % w;
+                let expected = [
+                    x.checked_div(y).unwrap_or(mask),
+                    x.checked_rem(y).unwrap_or(x),
+                    sx.checked_div(sy).unwrap_or(if sx < 0 { 1 } else { -1 }) as u64,
+                    sx.checked_rem(sy).unwrap_or(sx) as u64,
+                    x << y,
+                    x >> y,
+                    (sx >> y) as u64,
+                    (x << shift) | (x >> (w - shift)),
+                    (x >> shift) | (x << (w - shift)),
+                ];
+                for (i, (term, result)) in terms.iter().zip(expected).enumerate() {
+                    assert_eq!(
+                        m.u64(term),
+                        Some(result & mask),
+                        "op {i}, width {w}, x={x}, y={y}"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn infer_inputs_from_quotient_remainder_and_shift() -> Result<(), Error> {
+    let mut s = Solver::new();
+    let x = s.variable("x", 8)?;
+    let shift = s.variable("shift", 8)?;
+    let c = |n| s.constant(n, 8);
+    let (q, r) = x.udiv_rem(&c(7)?)?;
+    let quotient = q.eq(&c(5)?)?;
+    let remainder = r.eq(&c(3)?)?;
+    let shifted = x.shl(&shift)?.eq(&c(152)?)?;
+    s.assert(&quotient)?;
+    s.assert(&remainder)?;
+    s.assert(&shifted)?;
+    let Outcome::Sat(m) = s.check() else { panic!() };
+    assert_eq!(m.u64(&x), Some(38));
+    assert_eq!(m.u64(&shift), Some(2));
+    assert!(matches!(
+        s.check_assuming(&[x.eq(&s.constant(38, 8)?)?.not()])?,
+        Outcome::Unsat
+    ));
+    Ok(())
+}

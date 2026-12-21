@@ -167,3 +167,101 @@ impl BitVec {
         Ok(self.slt(rhs)?.not())
     }
 }
+
+impl BitVec {
+    /// Unsigned quotient and remainder. Division by zero gives all ones
+    /// and the original dividend, following SMT-LIB bit-vector semantics.
+    pub fn udiv_rem(&self, divisor: &Self) -> Result<(Self, Self), Error> {
+        self.compatible(divisor)?;
+        let mut arena = self.arena.borrow_mut();
+        let mut quotient = vec![-1; self.width()];
+        let mut remainder = vec![-1; self.width()];
+        // Before the last shift the partial dividend has at most width-1 bits.
+        for i in (0..self.width()).rev() {
+            remainder.rotate_right(1);
+            remainder[0] = self.bits[i];
+            let (difference, fits) = arena.sum(&remainder, &divisor.bits, true);
+            quotient[i] = fits;
+            for (r, d) in remainder.iter_mut().zip(difference) {
+                *r = arena.select(fits, d, *r);
+            }
+        }
+        Ok((self.term(quotient), self.term(remainder)))
+    }
+
+    /// Signed division truncates toward zero. The remainder has the
+    /// dividend's sign and the minimum word divided by -1 wraps.
+    pub fn sdiv_rem(&self, divisor: &Self) -> Result<(Self, Self), Error> {
+        self.compatible(divisor)?;
+        let sign = self.width() - 1;
+        let a = self.slice(sign, sign)?;
+        let b = divisor.slice(sign, sign)?;
+        let lhs = a.ite(&self.neg(), self)?;
+        let rhs = b.ite(&divisor.neg(), divisor)?;
+        let (q, r) = lhs.udiv_rem(&rhs)?;
+        Ok((a.xor(&b)?.ite(&q.neg(), &q)?, a.ite(&r.neg(), &r)?))
+    }
+
+    fn shift(&self, amount: &Self, kind: Shift) -> Result<Self, Error> {
+        self.compatible(amount)?;
+        let width = self.width();
+        let mut bits = self.bits.to_vec();
+        let mut arena = self.arena.borrow_mut();
+        let mut step = 1;
+        // A barrel shifter selects one power-of-two displacement per bit.
+        for &enabled in amount.bits.iter() {
+            if enabled != -1 {
+                let mut shifted = bits.clone();
+                match kind {
+                    Shift::Left => {
+                        shifted.rotate_right(step);
+                        shifted[..step].fill(-1);
+                    }
+                    Shift::Right | Shift::SignedRight => {
+                        let fill = if matches!(kind, Shift::SignedRight) {
+                            bits[width - 1]
+                        } else {
+                            -1
+                        };
+                        shifted.rotate_left(step);
+                        shifted[width - step..].fill(fill);
+                    }
+                    Shift::RotateLeft => shifted.rotate_right(step),
+                    Shift::RotateRight => shifted.rotate_left(step),
+                }
+                for (b, moved) in bits.iter_mut().zip(shifted) {
+                    *b = arena.select(enabled, moved, *b);
+                }
+            }
+            step = match kind {
+                Shift::RotateLeft | Shift::RotateRight => (step * 2) % width,
+                _ => (step * 2).min(width),
+            };
+        }
+        Ok(self.term(bits))
+    }
+
+    pub fn shl(&self, amount: &Self) -> Result<Self, Error> {
+        self.shift(amount, Shift::Left)
+    }
+    pub fn lshr(&self, amount: &Self) -> Result<Self, Error> {
+        self.shift(amount, Shift::Right)
+    }
+    pub fn ashr(&self, amount: &Self) -> Result<Self, Error> {
+        self.shift(amount, Shift::SignedRight)
+    }
+    pub fn rol(&self, amount: &Self) -> Result<Self, Error> {
+        self.shift(amount, Shift::RotateLeft)
+    }
+    pub fn ror(&self, amount: &Self) -> Result<Self, Error> {
+        self.shift(amount, Shift::RotateRight)
+    }
+}
+
+enum Shift {
+    Left,
+    Right,
+    SignedRight,
+    RotateLeft,
+    RotateRight,
+}
