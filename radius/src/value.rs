@@ -53,10 +53,99 @@ fn rot_mask(sz: u32) -> u64 {
     }
 }
 
-/// value masked to `sz` bits and rotation amount taken mod `sz` like r2's esil_ror
-#[inline]
-fn rot_args(a: u64, b: u64, sz: u32) -> (u64, u64) {
-    (a & rot_mask(sz), b & (sz as u64 - 1))
+#[derive(Clone, Copy)]
+enum Shift {
+    Left,
+    Right,
+    Arithmetic,
+    RotateLeft,
+    RotateRight,
+}
+
+impl Shift {
+    fn concrete(self, a: u64, b: u64, width: u32) -> u64 {
+        match self {
+            Self::Left => {
+                if b >= 64 {
+                    0
+                } else {
+                    a << b
+                }
+            }
+            Self::Right => {
+                if b >= 64 {
+                    0
+                } else {
+                    a >> b
+                }
+            }
+            Self::Arithmetic => {
+                let shift = 64 - width;
+                let signed = ((a as i64) << shift) >> shift;
+                (signed >> b.min(63)) as u64
+            }
+            Self::RotateLeft | Self::RotateRight => {
+                let mask = rot_mask(width);
+                let a = a & mask;
+                let b = b % u64::from(width);
+                if b == 0 {
+                    return a;
+                }
+                let other = u64::from(width) - b;
+                if matches!(self, Self::RotateLeft) {
+                    ((a << b) | (a >> other)) & mask
+                } else {
+                    ((a >> b) | (a << other)) & mask
+                }
+            }
+        }
+    }
+
+    fn apply(self, lhs: Value, rhs: Value, width: u32) -> Value {
+        let taint = lhs.get_taint() | rhs.get_taint();
+        let a = match (lhs, &rhs) {
+            (Value::Concrete(a, _), Value::Concrete(b, _)) => {
+                return Value::Concrete(self.concrete(a, *b, width), taint);
+            }
+            (Value::Concrete(a, _), Value::Symbolic(b, _)) => make_bv(b, a, width),
+            (Value::Symbolic(a, _), _) => match a.get_width().cmp(&width) {
+                Ordering::Equal => a,
+                Ordering::Greater => a.slice(width - 1, 0),
+                Ordering::Less => a.uext(width - a.get_width()),
+            },
+        };
+        // Boolector accepts equal widths. Reduce wider counts before slicing
+        // so high bits cannot turn an oversized shift into a shift by zero.
+        let rotate = matches!(self, Self::RotateLeft | Self::RotateRight);
+        let b = match rhs {
+            Value::Concrete(n, _) => {
+                let w = u64::from(width);
+                make_bv(&a, if rotate { n % w } else { n.min(w) }, width)
+            }
+            Value::Symbolic(b, _) => match b.get_width().cmp(&width) {
+                Ordering::Equal => b,
+                Ordering::Less => b.uext(width - b.get_width()),
+                Ordering::Greater => {
+                    let limit = make_bv(&b, width.into(), b.get_width());
+                    let count = if rotate {
+                        b.urem(&limit)
+                    } else {
+                        b.ugte(&limit).cond_bv(&limit, &b)
+                    };
+                    count.slice(width - 1, 0)
+                }
+            },
+        };
+        let result = match self {
+            Self::Left => a.sll(&b),
+            Self::Right => a.srl(&b),
+            Self::Arithmetic if width < 64 => a.sra(&b).sext(64 - width),
+            Self::Arithmetic => a.sra(&b),
+            Self::RotateLeft => a.rol(&b),
+            Self::RotateRight => a.ror(&b),
+        };
+        Value::Symbolic(result, taint)
+    }
 }
 
 impl Value {
@@ -202,26 +291,8 @@ impl ops::Shl<Value> for Value {
 
     #[inline]
     fn shl(self, rhs: Value) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                if b > 63 {
-                    Value::Concrete(0, t1 | t2)
-                } else {
-                    Value::Concrete(a.wrapping_shl(b as u32), t1 | t2)
-                }
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(&a, b, log2(a.get_width()));
-                Value::Symbolic(a.sll(&bv), t1 | t2)
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(&b, a, 64);
-                Value::Symbolic(bv.sll(&b.slice(5, 0)), t1 | t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                Value::Symbolic(a.sll(&b.slice(log2(a.get_width()) - 1, 0)), t1 | t2)
-            }
-        }
+        let width = self.size();
+        Shift::Left.apply(self, rhs, width)
     }
 }
 
@@ -230,26 +301,8 @@ impl ops::Shr<Value> for Value {
 
     #[inline]
     fn shr(self, rhs: Value) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                if b > 63 {
-                    Value::Concrete(0, t1 | t2)
-                } else {
-                    Value::Concrete(a.wrapping_shr(b as u32), t1 | t2)
-                }
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(&a, b, log2(a.get_width()));
-                Value::Symbolic(a.srl(&bv), t1 | t2)
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(&b, a, 64);
-                Value::Symbolic(bv.srl(&b.slice(5, 0)), t1 | t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                Value::Symbolic(a.srl(&b.slice(log2(a.get_width()) - 1, 0)), t1 | t2)
-            }
-        }
+        let width = self.size();
+        Shift::Right.apply(self, rhs, width)
     }
 }
 
@@ -294,82 +347,17 @@ impl Value {
 
     #[inline]
     pub fn asr(self, rhs: Value, sz: u32) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                let shift = 64 - sz as i64;
-                let sign_ext = ((a as i64) << shift) >> shift;
-                Value::Concrete((sign_ext >> b.min(63)) as u64, t1 | t2)
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                // shifting by more than the size just fills with the sign
-                let bv = make_bv(&a, b.min(sz as u64 - 1), log2(sz));
-                let res = a.slice(sz - 1, 0).sra(&bv);
-                if sz < 64 {
-                    Value::Symbolic(res.sext(64 - sz), t1 | t2)
-                } else {
-                    Value::Symbolic(res, t1 | t2)
-                }
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(&b, a, sz);
-                Value::Symbolic(bv.sra(&b.slice(log2(sz) - 1, 0)), t1 | t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                Value::Symbolic(a.slice(sz - 1, 0).sra(&b.slice(log2(sz) - 1, 0)), t1 | t2)
-            }
-        }
+        Shift::Arithmetic.apply(self, rhs, sz)
     }
 
     #[inline]
     pub fn ror(self, rhs: Value, sz: u32) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                let (a, b) = rot_args(a, b, sz);
-                let val = if b == 0 {
-                    a
-                } else {
-                    (a >> b) | (a << (sz as u64 - b))
-                };
-                Value::Concrete(val & rot_mask(sz), t1 | t2)
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(&a, b & (sz as u64 - 1), log2(sz));
-                Value::Symbolic(a.slice(sz - 1, 0).ror(&bv), t1 | t2)
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(&b, a, sz);
-                Value::Symbolic(bv.slice(sz - 1, 0).ror(&b.slice(log2(sz) - 1, 0)), t1 | t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                Value::Symbolic(a.slice(sz - 1, 0).ror(&b.slice(log2(sz) - 1, 0)), t1 | t2)
-            }
-        }
+        Shift::RotateRight.apply(self, rhs, sz)
     }
 
     #[inline]
     pub fn rol(self, rhs: Value, sz: u32) -> Value {
-        match (self, rhs) {
-            (Value::Concrete(a, t1), Value::Concrete(b, t2)) => {
-                let (a, b) = rot_args(a, b, sz);
-                let val = if b == 0 {
-                    a
-                } else {
-                    (a << b) | (a >> (sz as u64 - b))
-                };
-                Value::Concrete(val & rot_mask(sz), t1 | t2)
-            }
-            (Value::Symbolic(a, t1), Value::Concrete(b, t2)) => {
-                let bv = make_bv(&a, b & (sz as u64 - 1), log2(sz));
-                Value::Symbolic(a.slice(sz - 1, 0).rol(&bv), t1 | t2)
-            }
-            (Value::Concrete(a, t1), Value::Symbolic(b, t2)) => {
-                let bv = make_bv(&b, a, sz);
-                Value::Symbolic(bv.slice(sz - 1, 0).rol(&b.slice(log2(sz) - 1, 0)), t1 | t2)
-            }
-            (Value::Symbolic(a, t1), Value::Symbolic(b, t2)) => {
-                Value::Symbolic(a.slice(sz - 1, 0).rol(&b.slice(log2(sz) - 1, 0)), t1 | t2)
-            }
-        }
+        Shift::RotateLeft.apply(self, rhs, sz)
     }
 
     // get whether values are equivalent
@@ -687,4 +675,45 @@ pub fn vc(v: u64) -> Value {
 #[inline]
 pub fn byte_values<T: AsRef<str>>(string: T) -> Vec<Value> {
     string.as_ref().chars().map(|c| vc(c as u64)).collect()
+}
+
+#[test]
+fn shift_counts_preserve_high_bits_across_operand_widths() {
+    use crate::solver::Solver;
+    for width in [1, 7, 8, 32, 64] {
+        let mut s = Solver::default();
+        let x = s.bv("input", width);
+        let count = s.bv("count", 64);
+        let a = (1u64 << (width - 1)) | 1;
+        s.assert_bv(&x._eq(&s.bvv(a, width)));
+        let v = Value::Symbolic(x, 1);
+        for n in [0, 1, width as u64, 64, 65, 256, u64::MAX] {
+            s.push();
+            s.assert_bv(&count._eq(&s.bvv(n, 64)));
+            for b in [Value::Concrete(n, 2), Value::Symbolic(count.clone(), 2)] {
+                let left = v.clone() << b.clone();
+                assert_eq!(left.get_taint(), 3);
+                let mask = rot_mask(width);
+                let expected = if n >= 64 { 0 } else { (a << n) & mask };
+                assert_eq!(s.eval_to_u64(&left), Some(expected));
+                assert_eq!(
+                    s.eval_to_u64(&(v.clone() >> b.clone())),
+                    (vc(a) >> vc(n)).as_u64()
+                );
+                assert_eq!(
+                    s.eval_to_u64(&v.clone().asr(b.clone(), width)),
+                    vc(a).asr(vc(n), width).as_u64()
+                );
+                assert_eq!(
+                    s.eval_to_u64(&v.clone().ror(b.clone(), width)),
+                    vc(a).ror(vc(n), width).as_u64()
+                );
+                assert_eq!(
+                    s.eval_to_u64(&v.clone().rol(b, width)),
+                    vc(a).rol(vc(n), width).as_u64()
+                );
+            }
+            s.pop();
+        }
+    }
 }
