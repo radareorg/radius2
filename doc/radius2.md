@@ -2,6 +2,8 @@
 
 For standalone bit-vector queries and JSON models, see [radius2 --solve](solve.md).
 
+For register widths, SIMD coverage and solver dependencies, see [execution limits](execution-limits.md).
+
 The `radius2` symbolic execution framework includes a command line utility that can be installed with `cargo install radius2`. It allows users to solve reversing problems quickly using symbolic execution and aims to be both user friendly and flexible enough to do nearly any task straight from the terminal. Many complex reversing CTF challenges can be solved with a short command like 
 
 ```bash
