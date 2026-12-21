@@ -35,3 +35,6 @@ pub use crate::value::{vc, Value};
 
 #[cfg(test)]
 mod vector_tests;
+
+mod wide;
+pub use wide::WideValue;
