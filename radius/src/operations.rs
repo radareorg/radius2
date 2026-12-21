@@ -1,3 +1,4 @@
+use crate::float::{Format, Op};
 use crate::state::{StackItem, State};
 use crate::value::{vc, Value};
 
@@ -337,51 +338,6 @@ pub fn float_nan_or(s: f64, d: f64, res: f64) -> f64 {
     }
 }
 
-pub fn half_to_f64(h: u16) -> f64 {
-    let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
-    let exp = ((h >> 10) & 0x1f) as i32;
-    let frac = (h & 0x3ff) as f64;
-    match exp {
-        0 => sign * frac * 2f64.powi(-24),
-        0x1f if frac == 0.0 => sign * f64::INFINITY,
-        0x1f => f64::NAN,
-        _ => sign * (1.0 + frac / 1024.0) * 2f64.powi(exp - 15),
-    }
-}
-
-pub fn f64_to_half(v: f64) -> u16 {
-    let sign: u16 = if v.is_sign_negative() { 0x8000 } else { 0 };
-    let a = v.abs();
-    if v.is_nan() {
-        return 0x7e00;
-    } else if a >= 65520.0 {
-        return sign | 0x7c00;
-    } else if a < 2f64.powi(-14) {
-        // subnormal, rounding up to 0x400 yields the smallest normal
-        return sign | (a * 2f64.powi(24)).round_ties_even() as u16;
-    }
-    let mut e = a.log2().floor() as i32;
-    let mut m = a / 2f64.powi(e);
-    if m >= 2.0 {
-        e += 1;
-        m /= 2.0;
-    } else if m < 1.0 {
-        e -= 1;
-        m *= 2.0;
-    }
-    let mut frac = ((m - 1.0) * 1024.0).round_ties_even() as u16;
-    if frac == 1024 {
-        frac = 0;
-        e += 1;
-    }
-    if e > 15 {
-        return sign | 0x7c00;
-    }
-    sign | (((e + 15) as u16) << 10) | frac
-}
-
-/// `value` if the current esil condition holds, `prev` otherwise
-#[inline]
 pub fn conditional_set(state: &State, value: Value, prev: Value) -> Value {
     match &state.condition {
         Some(cond) => state
@@ -565,24 +521,34 @@ macro_rules! binary_operation {
     };
 }
 
-// dst is on top of the stack and src below it, like r2's float ops
-macro_rules! binary_float_operation {
-    ($state:expr, |$d:ident, $s:ident| $res:expr) => {
-        let t = get_stack_taint($state, 2);
-        let $d = pop_double($state);
-        let $s = pop_double($state);
-        let value = Value::Concrete(f64::to_bits(float_nan_or($s, $d, $res)), t);
-        push_value($state, value);
+// ESIL binary floating-point operations take the destination first.
+fn float_binary(state: &mut State, op: &Operations) {
+    let dst = pop_value(state, false, false);
+    let src = pop_value(state, false, false);
+    let taint = dst.get_taint() | src.get_taint();
+    let x = state.solver.to_bv(&dst, 64);
+    let y = state.solver.to_bv(&src, 64);
+    let arithmetic = match op {
+        Operations::FloatAdd => Some(Op::Add),
+        Operations::FloatSubtract => Some(Op::Sub),
+        Operations::FloatMultiply => Some(Op::Mul),
+        Operations::FloatDivide => Some(Op::Div),
+        _ => None,
     };
-}
-
-macro_rules! float_compare {
-    ($state:expr, |$d:ident, $s:ident| $res:expr) => {
-        let t = get_stack_taint($state, 2);
-        let $d = pop_double($state);
-        let $s = pop_double($state);
-        push_value($state, Value::Concrete($res as u64, t));
+    let bits = if let Some(kind) = arithmetic {
+        Format::DOUBLE.binary(kind, &x, &y, &state.bvv(0, 2))
+    } else {
+        let (eq, lt) = Format::DOUBLE.compare(&x, &y);
+        match op {
+            Operations::FloatCompare => eq,
+            Operations::FloatNotEqual => eq.not(),
+            Operations::FloatLessThan => lt,
+            Operations::FloatLessThanEq => lt.or(&eq),
+            _ => unreachable!(),
+        }
+        .uext(63)
     };
+    push_value(state, Value::Symbolic(bits, taint).try_con());
 }
 
 #[inline]
@@ -963,44 +929,30 @@ pub fn do_operation(state: &mut State, operation: &Operations) {
             push_value(state, Value::Concrete(f64::to_bits(arg1 as f64), t));
         }
         // 'size,value,F2D' and 'size,value,D2F'
-        Operations::FloatToDouble => {
+        Operations::FloatToDouble | Operations::DoubleToFloat => {
             let val = pop_value(state, false, false);
-            let size = pop_concrete(state, false, false);
-            let t = val.get_taint();
-            push_value(state, val);
-            let raw = pop_concrete(state, false, false);
-
-            let value = match size {
-                32 => Value::Concrete(f64::to_bits(f32::from_bits(raw as u32) as f64), t),
-                16 => Value::Concrete(f64::to_bits(half_to_f64(raw as u16)), t),
-                _ => Value::Concrete(raw, t),
+            let width = pop_value(state, false, false).as_u64();
+            let Some(n @ (16 | 32 | 64)) = width else {
+                state.status = crate::StateStatus::Incomplete(crate::Incomplete::UnsupportedEsil);
+                return;
             };
-            push_value(state, value);
-        }
-        Operations::DoubleToFloat => {
-            let t = get_stack_taint(state, 1);
-            let arg1 = pop_double(state);
-            let size = pop_concrete(state, false, false);
-
-            let value = match size {
-                32 => f32::to_bits(arg1 as f32) as u64,
-                16 => f64_to_half(arg1) as u64,
-                _ => f64::to_bits(arg1),
+            let format = Format::new(n as u32).unwrap_or(Format::DOUBLE);
+            let (src, dst, w) = if matches!(operation, Operations::FloatToDouble) {
+                (format, Format::DOUBLE, n as u32)
+            } else {
+                (Format::DOUBLE, format, 64)
             };
-            push_value(state, Value::Concrete(value, t));
+            let bits = src.convert(&state.solver.to_bv(&val, w), dst, &state.bvv(0, 2));
+            push_value(state, Value::Symbolic(bits, val.get_taint()).try_con());
         }
-        Operations::FloatAdd => {
-            binary_float_operation!(state, |d, s| s + d);
-        }
-        Operations::FloatSubtract => {
-            binary_float_operation!(state, |d, s| d - s);
-        }
-        Operations::FloatMultiply => {
-            binary_float_operation!(state, |d, s| s * d);
-        }
-        Operations::FloatDivide => {
-            binary_float_operation!(state, |d, s| d / s);
-        }
+        Operations::FloatAdd
+        | Operations::FloatSubtract
+        | Operations::FloatMultiply
+        | Operations::FloatDivide
+        | Operations::FloatCompare
+        | Operations::FloatNotEqual
+        | Operations::FloatLessThan
+        | Operations::FloatLessThanEq => float_binary(state, operation),
         // 'a,n,m,F*+' is m * n + a
         Operations::FloatMultiplyAdd => {
             let t = get_stack_taint(state, 3);
@@ -1014,27 +966,15 @@ pub fn do_operation(state: &mut State, operation: &Operations) {
             };
             push_value(state, Value::Concrete(f64::to_bits(res), t));
         }
-        Operations::FloatCompare => {
-            float_compare!(state, |d, s| s == d);
-        }
-        Operations::FloatNotEqual => {
-            float_compare!(state, |d, s| s != d);
-        }
-        Operations::FloatLessThan => {
-            float_compare!(state, |d, s| d < s);
-        }
-        Operations::FloatLessThanEq => {
-            float_compare!(state, |d, s| d <= s);
-        }
-        Operations::NaN => {
-            let t = get_stack_taint(state, 1);
-            let arg1 = pop_double(state);
-            push_value(state, Value::Concrete(arg1.is_nan() as u64, t));
-        }
-        Operations::FloatNegate => {
-            let t = get_stack_taint(state, 1);
-            let arg1 = pop_double(state);
-            push_value(state, Value::Concrete(f64::to_bits(-arg1), t));
+        Operations::NaN | Operations::FloatNegate => {
+            let val = pop_value(state, false, false);
+            let raw = state.solver.to_bv(&val, 64);
+            let bits = if matches!(operation, Operations::NaN) {
+                Format::DOUBLE.nan(&raw).uext(63)
+            } else {
+                raw.xor(&state.bvv(1 << 63, 64))
+            };
+            push_value(state, Value::Symbolic(bits, val.get_taint()).try_con());
         }
         Operations::Swap => {
             let len = state.stack.len();
