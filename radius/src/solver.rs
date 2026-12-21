@@ -1,4 +1,5 @@
 use crate::value::Value;
+use crate::WideValue;
 use boolector::option::{BtorOption, ModelGen, NumberFormat};
 pub use boolector::SolverResult;
 use boolector::{BVSolution, Btor, BV};
@@ -27,8 +28,8 @@ pub enum QueryError {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Enumeration {
-    pub values: Vec<u64>,
+pub struct Enumeration<T = u64> {
+    pub values: Vec<T>,
     /// None means no further values exist. An empty complete set is unsatisfiable.
     pub incomplete: Option<Incomplete>,
 }
@@ -441,14 +442,40 @@ impl Solver {
     /// Enumerate without committing any constraints. One final check distinguishes
     /// an exact fit from a truncated set, including when the limit is zero.
     pub fn enumerate(&self, bv: &BitVec) -> Enumeration {
-        let mut values = Vec::new();
         let width = bv.get_width();
         if width > 64 {
             return Enumeration {
-                values,
+                values: vec![],
                 incomplete: Some(Incomplete::Width(width)),
             };
         }
+        self.enumerate_with(bv, |model| {
+            let n = model.as_u64()?;
+            Some((n, self.bvv(n, width)))
+        })
+    }
+
+    pub fn wide_constant(&self, value: &WideValue) -> BitVec {
+        BV::from_hex_str(self.btor.clone(), &value.hex(), value.width())
+    }
+
+    pub fn enumerate_wide(&self, bv: &BitVec) -> Enumeration<WideValue> {
+        self.enumerate_with(bv, |model| {
+            let value = WideValue::from_be_bytes(
+                bv.get_width(),
+                &Self::bytes_from_bits(model.as_01x_str())?,
+            )?;
+            let constant = self.wide_constant(&value);
+            Some((value, constant))
+        })
+    }
+
+    fn enumerate_with<T>(
+        &self,
+        bv: &BitVec,
+        decode: impl Fn(BVSolution) -> Option<(T, BitVec)>,
+    ) -> Enumeration<T> {
+        let mut values = Vec::new();
         let _scope = self.query(true);
         let incomplete = loop {
             match self.sat() {
@@ -458,11 +485,11 @@ impl Solver {
                     break Some(Incomplete::Limit)
                 }
                 SolverResult::Sat => {
-                    let Some(value) = bv.get_a_solution().as_u64() else {
+                    let Some((value, constant)) = decode(bv.get_a_solution()) else {
                         break Some(Incomplete::Unknown);
                     };
                     values.push(value);
-                    bv._eq(&self.bvv(value, width)).not().assert();
+                    bv._ne(&constant).assert();
                 }
             }
         };
@@ -548,6 +575,45 @@ impl Solver {
             }
         }
         result.ok()
+    }
+
+    pub fn try_min_wide(&self, bv: &BitVec) -> Result<WideValue, QueryError> {
+        self.wide_bound(bv, false)
+    }
+
+    pub fn try_max_wide(&self, bv: &BitVec) -> Result<WideValue, QueryError> {
+        self.wide_bound(bv, true)
+    }
+
+    fn wide_bound(&self, bv: &BitVec, maximum: bool) -> Result<WideValue, QueryError> {
+        let _scope = self.query(true);
+        let unknown = QueryError::Incomplete(Incomplete::Unknown);
+        let read = || {
+            let bytes = Self::bytes_from_bits(bv.get_a_solution().as_01x_str()).ok_or(unknown)?;
+            WideValue::from_be_bytes(bv.get_width(), &bytes).ok_or(unknown)
+        };
+        let mut witness = match self.sat() {
+            SolverResult::Sat => read()?,
+            SolverResult::Unsat => return Err(QueryError::Unsat),
+            SolverResult::Unknown => return Err(unknown),
+        };
+        for i in (0..bv.get_width()).rev() {
+            let bit = bv.slice(i, i);
+            let preferred = if maximum { bit } else { bit.not() };
+            if witness.bit(i) != Some(maximum) {
+                preferred.assume();
+                match self.sat() {
+                    SolverResult::Sat => witness = read()?,
+                    SolverResult::Unsat => {
+                        preferred.not().assert();
+                        continue;
+                    }
+                    SolverResult::Unknown => return Err(unknown),
+                }
+            }
+            preferred.assert();
+        }
+        Ok(witness)
     }
 
     fn bound(&self, bv: &BitVec, maximum: bool) -> Result<u64, QueryError> {

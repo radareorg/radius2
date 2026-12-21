@@ -81,3 +81,32 @@ fn wide_register_io_round_trip() {
     let read = r.r2api.cmd("aer zmm0").unwrap();
     assert_eq!(read.trim(), format!("0x00000000ffeeddcc{}", &input[16..]));
 }
+
+#[test]
+fn wide_bounds_and_enumeration_distinguish_high_bits() {
+    use crate::{solver::Solver, WideValue};
+    let mut s = Solver::new(2);
+    let x = s.bv("wide_input", 129);
+    let low = WideValue::from_be_bytes(129, &[7]).unwrap();
+    let mut bytes = [0; 17];
+    bytes[0] = 1;
+    bytes[16] = 7;
+    let high = WideValue::from_be_bytes(129, &bytes).unwrap();
+    s.assert_bv(
+        &x._eq(&s.wide_constant(&low))
+            .or(&x._eq(&s.wide_constant(&high))),
+    );
+    assert_eq!(s.try_min_wide(&x), Ok(low.clone()));
+    assert_eq!(s.try_max_wide(&x), Ok(high.clone()));
+    let results = s.enumerate_wide(&x);
+    assert_eq!(results.incomplete, None);
+    assert_eq!(results.values.len(), 2);
+    assert!(results.values.contains(&low) && results.values.contains(&high));
+    s.eval_max = 1;
+    assert_eq!(s.enumerate_wide(&x).incomplete, Some(Incomplete::Limit));
+    s.set_timeout(Some(std::time::Duration::ZERO));
+    assert_eq!(
+        s.try_min_wide(&x),
+        Err(crate::QueryError::Incomplete(Incomplete::Unknown))
+    );
+}
