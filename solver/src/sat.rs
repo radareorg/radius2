@@ -18,7 +18,8 @@ struct Search {
     values: Vec<i8>,
     trail: Vec<Lit>,
     pending: usize,
-    occurrences: Vec<Vec<usize>>,
+    offsets: Vec<usize>,
+    occurrences: Vec<usize>,
     clauses: Vec<Clause>,
 }
 
@@ -46,8 +47,8 @@ impl Search {
             budget.check_time()?;
             let affected = slot(-self.trail[self.pending]);
             self.pending += 1;
-            'clauses: for i in 0..self.occurrences[affected].len() {
-                let clause = self.clauses[self.occurrences[affected][i]];
+            'clauses: for i in self.offsets[affected]..self.offsets[affected + 1] {
+                let clause = self.clauses[self.occurrences[i]];
                 let mut unit = 0;
                 for lit in clause {
                     let value = self.values[index(lit)];
@@ -80,23 +81,45 @@ pub(crate) fn solve(
     roots: &[Lit],
     budget: &mut Budget,
 ) -> Result<Option<Vec<i8>>, Stop> {
-    let mut search = Search {
-        values: vec![0; size],
-        trail: vec![],
-        pending: 0,
-        occurrences: vec![vec![]; 2 * size],
-        clauses,
-    };
-    for (i, clause) in search.clauses.iter().enumerate() {
+    // Store all occurrence lists contiguously. Count each literal, then
+    // fill its range backwards so the end offsets become start offsets.
+    let mut offsets = vec![0usize; 2 * size + 1];
+    for (i, clause) in clauses.iter().enumerate() {
         if i % 1024 == 0 {
             budget.check_time()?;
         }
         for &lit in clause {
             if lit != -1 {
-                search.occurrences[slot(lit)].push(i);
+                offsets[slot(lit)] += 1;
             }
         }
     }
+    let mut total = 0;
+    for end in &mut offsets {
+        total += *end;
+        *end = total;
+    }
+    let mut occurrences = vec![0; total];
+    for (i, clause) in clauses.iter().enumerate().rev() {
+        if i % 1024 == 0 {
+            budget.check_time()?;
+        }
+        for &lit in clause {
+            if lit != -1 {
+                let start = &mut offsets[slot(lit)];
+                *start -= 1;
+                occurrences[*start] = i;
+            }
+        }
+    }
+    let mut search = Search {
+        values: vec![0; size],
+        trail: vec![],
+        pending: 0,
+        offsets,
+        occurrences,
+        clauses,
+    };
     search.assign(1);
     for &root in roots {
         if !search.assign(root) {
