@@ -60,3 +60,22 @@ fn unsigned_extremes_return_witnesses_without_restricting_the_path() -> Result<(
     ));
     Ok(())
 }
+
+#[test]
+fn wide_enumeration_blocks_all_bits_and_preserves_padding() -> Result<(), Error> {
+    let mut s = Solver::new();
+    let x = s.variable("x", 129)?;
+    s.assert(&x.slice(127, 0)?.eq(&s.constant(7, 128)?)?)?;
+    let mut result = s.enumerate_bytes(&x, 2)?;
+    assert_eq!(result.completion, Completion::Complete);
+    result.values.sort();
+    let mut a = vec![0; 17];
+    a[16] = 7;
+    let mut b = a.clone();
+    b[0] = 1;
+    assert_eq!(result.values, [a, b]);
+    assert_eq!(s.enumerate_bytes(&x, 1)?.completion, Completion::Limit);
+    assert_eq!(s.enumerate_bytes(&x, 0)?.completion, Completion::Limit);
+    assert!(matches!(s.check(), Outcome::Sat(_)));
+    Ok(())
+}

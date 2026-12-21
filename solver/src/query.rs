@@ -9,8 +9,8 @@ pub enum Completion {
 }
 
 #[derive(Debug)]
-pub struct Enumeration {
-    pub values: Vec<u64>,
+pub struct Enumeration<T = u64> {
+    pub values: Vec<T>,
     pub completion: Completion,
 }
 
@@ -24,6 +24,27 @@ impl Solver {
         if term.width() > 64 {
             return Err(Error::ScalarTooWide);
         }
+        self.enumerate_with(term, limit, |m| m.u64(term))
+    }
+
+    /// Big-endian distinct assignments of any width, including leading zero bytes.
+    pub fn enumerate_bytes(
+        &self,
+        term: &BitVec,
+        limit: usize,
+    ) -> Result<Enumeration<Vec<u8>>, Error> {
+        if !Rc::ptr_eq(&self.arena, &term.arena) {
+            return Err(Error::ForeignTerm);
+        }
+        self.enumerate_with(term, limit, |m| m.bytes_be(term))
+    }
+
+    fn enumerate_with<T>(
+        &self,
+        term: &BitVec,
+        limit: usize,
+        decode: impl Fn(&crate::Model) -> Option<T>,
+    ) -> Result<Enumeration<T>, Error> {
         let mut blocked = Vec::new();
         let mut values = Vec::new();
         let completion = loop {
@@ -32,10 +53,14 @@ impl Solver {
                 Outcome::Unknown(reason) => break Completion::Unknown(reason),
                 Outcome::Sat(_) if values.len() == limit => break Completion::Limit,
                 Outcome::Sat(model) => {
-                    let value = model.u64(term).ok_or(Error::ScalarTooWide)?;
-                    values.push(value);
-                    let constant = self.constant(value, term.width())?;
-                    blocked.push(-term.eq(&constant)?.bits[0]);
+                    values.push(decode(&model).ok_or(Error::ForeignTerm)?);
+                    // Build the blocker directly from the assigned literals.
+                    // Reading the model above already completed this term.
+                    let mut arena = self.arena.borrow_mut();
+                    let same = term.bits.iter().fold(1, |eq, &lit| {
+                        arena.and(eq, if model.bit(lit) { lit } else { -lit })
+                    });
+                    blocked.push(-same);
                 }
             }
         };

@@ -58,7 +58,8 @@ fn main() -> Result<(), Error> {
   A model snapshots assignments at check time and evaluates unasserted
   expressions on demand. Create terms before checking.
 - `unsigned_min` and `unsigned_max` return a witness for the optimum.
-  `enumerate` returns distinct scalar values in unspecified order. Check
+  `enumerate` returns distinct scalar values in unspecified order.
+  `enumerate_bytes` supports any width with big-endian byte vectors. Check
   `Completion` to distinguish exhaustion, truncation and interrupted search.
   None of these queries change the caller's assertions.
 - Each SAT check has a default limit of 100,000 branch decisions. Set

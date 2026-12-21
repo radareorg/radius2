@@ -22,13 +22,17 @@ impl Solver {
 impl Model {
     /// Big-endian bytes, zero padded in the most significant partial byte.
     pub fn bytes_be(&self, term: &BitVec) -> Option<Vec<u8>> {
-        Some(
-            self.bits_le(term)?
+        self.accepts(term).then(|| {
+            term.bits
                 .chunks(8)
                 .rev()
-                .map(|bits| bits.iter().rev().fold(0, |v, &b| (v << 1) | u8::from(b)))
-                .collect(),
-        )
+                .map(|bits| {
+                    bits.iter()
+                        .rev()
+                        .fold(0, |v, &b| (v << 1) | u8::from(self.bit(b)))
+                })
+                .collect()
+        })
     }
 }
 
