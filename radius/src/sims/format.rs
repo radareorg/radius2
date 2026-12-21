@@ -506,10 +506,12 @@ pub fn itoa_helper(
     for i in 0..size as u32 {
         let dx = uval.rem(&bv_pow(&ubase, i + 1)).div(&bv_pow(&ubase, i));
 
-        // shift that will be applied to remove 00000...
-        shift = state
-            .solver
-            .conditional(&!dx.clone(), &shift.add(&vc(8)), &vc(0));
+        // Strip leading zeros, preserving the units digit for zero.
+        if i != 0 {
+            shift = state
+                .solver
+                .conditional(&dx.eq(&vc(0)), &shift.add(&vc(8)), &vc(0));
+        }
 
         data.push(state.cond(
             &dx.ult(&vc(10)),
@@ -520,9 +522,7 @@ pub fn itoa_helper(
 
     data.reverse();
 
-    let bv = state.memory.pack(&data).as_bv().unwrap();
-    let shift_bits = 31 - bv.get_width().leading_zeros(); // log2(n)
-    let bv = bv.srl(&shift.as_bv().unwrap().slice(shift_bits - 1, 0));
+    let digits = state.memory.pack(&data) >> shift;
     let mut new_addr = string.clone();
 
     if sign {
@@ -537,7 +537,7 @@ pub fn itoa_helper(
             .solver
             .conditional(neg_cond, &(new_addr.clone() + vc(1)), &new_addr);
     }
-    state.memory_write_value(&new_addr, &Value::Symbolic(bv, 0), data.len());
+    state.memory_write_value(&new_addr, &digits, data.len());
     state.memory_write_value(&new_addr.add(&vc(data.len() as u64)), &vc(0), 8);
 
     string.to_owned()
