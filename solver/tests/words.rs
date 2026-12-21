@@ -170,3 +170,39 @@ fn infer_inputs_from_quotient_remainder_and_shift() -> Result<(), Error> {
     ));
     Ok(())
 }
+
+#[test]
+fn full_width_shift_counts_saturate_and_rotations_wrap() -> Result<(), Error> {
+    let s = Solver::new();
+    let x = s.variable("x", 64)?;
+    let count = s.variable("count", 64)?;
+    let shifts = [
+        x.shl(&count)?,
+        x.lshr(&count)?,
+        x.ashr(&count)?,
+        x.rol(&count)?,
+        x.ror(&count)?,
+    ];
+    for value in [1, 0x8000_0000_0000_0001] {
+        for n in [0, 1, 63, 64, 65, 128, 1 << 63, u64::MAX] {
+            let fixed = [
+                x.eq(&s.constant(value, 64)?)?,
+                count.eq(&s.constant(n, 64)?)?,
+            ];
+            let Outcome::Sat(model) = s.check_assuming(&fixed)? else {
+                panic!()
+            };
+            let expected = [
+                if n >= 64 { 0 } else { value << n },
+                if n >= 64 { 0 } else { value >> n },
+                ((value as i64) >> n.min(63)) as u64,
+                value.rotate_left(n as u32),
+                value.rotate_right(n as u32),
+            ];
+            for (term, result) in shifts.iter().zip(expected) {
+                assert_eq!(model.u64(term), Some(result), "value={value}, count={n}");
+            }
+        }
+    }
+    Ok(())
+}

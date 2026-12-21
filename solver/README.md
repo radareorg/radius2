@@ -44,7 +44,9 @@ fn main() -> Result<(), Error> {
   returns an error. Terms from independent solver families cannot mix.
 - Widths must be nonzero. Arithmetic wraps to the operand width. Binary
   operands must agree in width, including shift counts. Use `uext`, `sext`
-  or `slice` for explicit conversions. Predicates have width one.
+  or `slice` for explicit conversions. Shifts by the width or more fill
+  with zero (sign bits for `ashr`). Rotations wrap modulo the width.
+  Predicates have width one.
 - `constant(n, w)` keeps the low bits and zero-extends above 64. Use
   `constant_bits_le` for arbitrary bit patterns. `Model::u64` rejects
   terms wider than 64 bits. `bits_le` and `bytes_be` preserve wide values.

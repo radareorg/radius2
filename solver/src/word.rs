@@ -214,9 +214,28 @@ impl BitVec {
         let mut arena = self.arena.borrow_mut();
         let mut step = 1;
         // A barrel shifter selects one power-of-two displacement per bit.
-        for &enabled in amount.bits.iter() {
+        let mut shifted = Vec::new();
+        for (i, &enabled) in amount.bits.iter().enumerate() {
+            if step == 0 {
+                // All remaining rotation distances are multiples of width.
+                break;
+            }
+            if step == width && !matches!(kind, Shift::RotateLeft | Shift::RotateRight) {
+                // Any remaining set bit saturates the shift. Combine them
+                // into a single condition instead of shifting once per bit.
+                let large = amount.bits[i..].iter().fold(-1, |acc, &b| arena.or(acc, b));
+                let fill = if matches!(kind, Shift::SignedRight) {
+                    self.bits[width - 1]
+                } else {
+                    -1
+                };
+                for bit in &mut bits {
+                    *bit = arena.select(large, fill, *bit);
+                }
+                break;
+            }
             if enabled != -1 {
-                let mut shifted = bits.clone();
+                shifted.clone_from(&bits);
                 match kind {
                     Shift::Left => {
                         shifted.rotate_right(step);
@@ -234,7 +253,7 @@ impl BitVec {
                     Shift::RotateLeft => shifted.rotate_right(step),
                     Shift::RotateRight => shifted.rotate_left(step),
                 }
-                for (b, moved) in bits.iter_mut().zip(shifted) {
+                for (b, &moved) in bits.iter_mut().zip(&shifted) {
                     *b = arena.select(enabled, moved, *b);
                 }
             }
