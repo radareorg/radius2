@@ -1,7 +1,7 @@
 use crate::operations::{
     do_operation, pop_concrete, pop_stack_value, pop_value, push_value, Operations, OPS,
 };
-use crate::r2_api::{hex_decode, is_sbpf_arch, CallingConvention, Instruction, Syscall};
+use crate::r2_api::{is_sbpf_arch, try_hex_decode, CallingConvention, Instruction, Syscall};
 use crate::value::{vc, Value};
 
 use crate::state::{
@@ -119,33 +119,14 @@ impl Processor {
         let split_esil = esil.split(',');
 
         for s in split_esil {
-            let l = s.len();
-
-            // nice, pretty, simple
             if let Some(register) = self.get_register(state, s) {
                 tokens.push(register);
             } else if let Some(literal) = self.get_literal(s) {
                 tokens.push(literal);
             } else if let Some(operator) = self.get_operator(s) {
                 tokens.push(operator);
-
-            // all this garbage is for the combo ones like ++=[8] ...
-            } else if l > 1 && &s[l - 1..] == "=" && OPS.contains(&&s[..l - 1]) {
-                let reg_word = tokens.pop().unwrap();
-                tokens.push(reg_word.to_owned());
-                let operator = self.get_operator(&s[..l - 1]).unwrap();
-                tokens.push(operator);
-                tokens.push(reg_word);
-                tokens.push(Word::Operator(Operations::Equal));
-            } else if l > 4 && &s[l - 1..] == "]" && OPS.contains(&&s[..l - 4]) {
-                tokens.push(Word::Operator(Operations::AddressStore));
-                let peek = self.get_operator(&s[l - 3..]).unwrap();
-                tokens.push(peek);
-                let operator = self.get_operator(&s[..l - 4]).unwrap();
-                tokens.push(operator);
-                let poke = self.get_operator(&s[l - 4..]).unwrap();
-                tokens.push(Word::Operator(Operations::AddressRestore));
-                tokens.push(poke);
+            } else if self.expand_compound(s, &mut tokens).is_some() {
+                continue;
             } else if let Some(values) = state.context.get(s) {
                 tokens.extend(
                     values
@@ -160,19 +141,45 @@ impl Processor {
         tokens
     }
 
-    /// attempt to tokenize word as number literal (eg. 0x8)
+    // Expand compound assignments only after validating every component.
+    fn expand_compound(&self, word: &str, tokens: &mut Vec<Word>) -> Option<()> {
+        let (op, suffix) = word.rsplit_once('=')?;
+        if !OPS.contains(&op) {
+            return None;
+        }
+        let operator = self.get_operator(op)?;
+        if suffix.is_empty() {
+            tokens.extend([
+                operator,
+                tokens.last()?.clone(),
+                Word::Operator(Operations::Equal),
+            ]);
+            return Some(());
+        }
+        if !suffix.starts_with('[') || !suffix.ends_with(']') {
+            return None;
+        }
+        tokens.extend([
+            Word::Operator(Operations::AddressStore),
+            self.get_operator(suffix)?,
+            operator,
+            Word::Operator(Operations::AddressRestore),
+            self.get_operator(&word[op.len()..])?,
+        ]);
+        Some(())
+    }
+
+    /// Parse a decimal or hexadecimal literal without panicking on malformed input.
     #[inline]
     pub fn get_literal(&self, word: &str) -> Option<Word> {
-        if let Ok(i) = word.parse::<u64>() {
-            Some(Word::Literal(Value::Concrete(i, 0)))
-        } else if word.len() > 2 && &word[0..2] == "0x" {
-            let val = u64::from_str_radix(&word[2..word.len()], 16).unwrap();
-            Some(Word::Literal(Value::Concrete(val, 0)))
-        } else if let Ok(i) = word.parse::<i64>() {
-            Some(Word::Literal(Value::Concrete(i as u64, 0)))
+        let n = if let Some(hex) = word.strip_prefix("0x") {
+            u64::from_str_radix(hex, 16).ok()?
         } else {
-            None
-        }
+            word.parse::<u64>()
+                .or_else(|_| word.parse::<i64>().map(|n| n as u64))
+                .ok()?
+        };
+        Some(Word::Literal(vc(n)))
     }
 
     /// attempt to tokenize word as register (eg. rbx)
@@ -751,10 +758,9 @@ impl Processor {
                 // check to see if bytes changed
                 if has_instr {
                     let instr = &self.instructions[&pc_val];
-                    let bytes = hex_decode(&instr.instruction.bytes);
-                    if bytes == data[..bytes.len()].to_vec() {
-                        // nothing needs to be done but this is
-                        // such a weird construction. i hate this code
+                    if try_hex_decode(&instr.instruction.bytes)
+                        .is_ok_and(|bytes| !bytes.is_empty() && data.starts_with(&bytes))
+                    {
                         return;
                     }
                 }
@@ -856,8 +862,7 @@ impl Processor {
         } else if let Some(pc) = new_pc.as_u64() {
             state.esil.pcs.clear();
             state.esil.pcs.push(pc);
-        } else {
-            let pc_val = new_pc.as_bv().unwrap();
+        } else if let Value::Symbolic(pc_val, _) = &new_pc {
             if self.debug {
                 println!("\n{} : {:?}\n", "symbolic PC".red(), pc_val);
             }
@@ -883,7 +888,7 @@ impl Processor {
                     .collect();
 
                 if state.esil.pcs.is_empty() {
-                    state.esil.pcs = state.solver.execution_values(&pc_val);
+                    state.esil.pcs = state.solver.execution_values(pc_val);
                 }
             }
 
@@ -972,20 +977,16 @@ impl Processor {
         let step = mode == RunMode::Step;
 
         loop {
-            if states.is_empty() {
-                if self.merges.is_empty() {
-                    return results;
-                } else {
-                    // pop one out of mergers
-                    let (_k, mut merge) = self.merges.pop_first().unwrap();
-                    merge.status = StateStatus::PostMerge;
-                    states.push(Box::new(merge));
-                }
-            }
-
+            let mut current_state = if let Some(state) = states.pop() {
+                state
+            } else if let Some((_, mut merge)) = self.merges.pop_first() {
+                merge.status = StateStatus::PostMerge;
+                Box::new(merge)
+            } else {
+                return results;
+            };
             #[cfg(test)]
-            crate::benchmark::PEAK.update(|n| n.max(states.len()));
-            let mut current_state = states.pop().unwrap();
+            crate::benchmark::PEAK.update(|n| n.max(states.len() + 1));
             current_state.sync_failure();
             match current_state.status {
                 StateStatus::Active | StateStatus::PostMerge => {
@@ -1042,4 +1043,19 @@ impl Processor {
 #[inline]
 fn is_zero(value: &Value) -> bool {
     matches!(value, Value::Concrete(0, _))
+}
+
+#[test]
+fn malformed_tokens_do_not_panic_or_partially_expand() {
+    let p = Processor::default();
+    for token in ["0x", "0xg", "0x10000000000000000", "€"] {
+        assert_eq!(p.get_literal(token), None);
+    }
+    assert_eq!(p.get_literal("-1"), Some(Word::Literal(vc(u64::MAX))));
+    let mut tokens = Vec::new();
+    assert!(p.expand_compound("+=", &mut tokens).is_none());
+    assert!(p.expand_compound("++=[9]", &mut tokens).is_none());
+    assert!(tokens.is_empty());
+    assert!(p.expand_compound("++=[8]", &mut tokens).is_some());
+    assert_eq!(tokens.len(), 5);
 }
