@@ -4,6 +4,7 @@
 //! independent assertions, scopes and budgets.
 
 mod sat;
+mod word;
 
 use sat::{index, Clause, Lit};
 use std::cell::RefCell;
