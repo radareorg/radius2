@@ -238,7 +238,9 @@ impl State {
         let mut memory = self.memory.clone();
         memory.solver = solver.clone();
         for page in memory.mem.values_mut() {
-            translate(page);
+            if page.iter().any(Value::is_symbolic) {
+                translate(page);
+            }
         }
 
         let mut context = self.context.clone();
@@ -758,13 +760,13 @@ impl State {
         let mut tmp2 = Vec::with_capacity(READ_CACHE);
 
         for addr in addrs {
-            let newvec = if let Some(m) = self.memory.mem.get_mut(&addr) {
+            let newvec: &mut [Value] = if let Some(m) = self.memory.mem.get_mut(&addr) {
                 m
             } else {
                 self.memory.read(addr, READ_CACHE, &mut tmp1);
                 &mut tmp1
             };
-            let curvec = if let Some(m) = state.memory.mem.get(&addr) {
+            let curvec: &[Value] = if let Some(m) = state.memory.mem.get(&addr) {
                 m
             } else {
                 state.memory.read(addr, READ_CACHE, &mut tmp2);

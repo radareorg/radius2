@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::r2_api::{Endian, R2Api, STACK_SIZE, STACK_START};
+use crate::shared::Shared;
 use crate::solver::Solver;
 use crate::value::Value;
 use std::mem;
@@ -19,6 +20,15 @@ const PROT_READ: u64 = 0x1;
 const PROT_WRITE: u64 = 0x2;
 const PROT_EXEC: u64 = 0x4;
 
+/// The page table and individual pages detach independently on mutation.
+pub type Pages = Shared<BTreeMap<u64, Shared<Vec<Value>>>>;
+
+impl Pages {
+    pub fn insert(&mut self, address: u64, values: Vec<Value>) -> Option<Shared<Vec<Value>>> {
+        BTreeMap::insert(self, address, values.into())
+    }
+}
+
 /// The virtual memory of the program state
 ///
 /// Values in Memory can be either Concrete or Symbolic
@@ -28,7 +38,7 @@ pub struct Memory {
     pub r2api: R2Api,
 
     // TODO refactor merge to make this private
-    pub mem: BTreeMap<u64, Vec<Value>>,
+    pub mem: Pages,
     heap: Heap,
     pub bits: u64,
     pub endian: Endian,
@@ -83,7 +93,7 @@ impl Memory {
         Memory {
             solver: btor,
             r2api: r2api.clone(),
-            mem: BTreeMap::new(),
+            mem: Pages::default(),
             heap: Heap::new(HEAP_START, HEAP_SIZE),
             bits,
             endian: Endian::from_string(endian),
@@ -518,14 +528,14 @@ impl Memory {
                     let sym_name = format!("mem_{:08x}", caddr + i);
                     vals.push(Value::Symbolic(self.solver.bv(&sym_name, 8), 0));
                 }
-                self.mem.entry(caddr).or_insert(vals)
+                self.mem.entry(caddr).or_insert_with(|| vals.into())
             } else {
                 let bytes = self.r2api.read(caddr, READ_CACHE).unwrap();
-                let vals = bytes
+                let vals: Vec<Value> = bytes
                     .iter()
                     .map(|b| Value::Concrete(*b as u64, 0))
                     .collect();
-                self.mem.entry(caddr).or_insert(vals)
+                self.mem.entry(caddr).or_insert_with(|| vals.into())
             };
 
             while index < length && offset < size {
@@ -613,7 +623,7 @@ impl Memory {
                 if !addr.is_multiple_of(size) || !length.is_multiple_of(READ_CACHE) {
                     self.read(caddr, READ_CACHE, &mut newmem);
                 }
-                self.mem.entry(caddr).or_insert(newmem)
+                self.mem.entry(caddr).or_insert_with(|| newmem.into())
             };
 
             while index < length && offset < size {

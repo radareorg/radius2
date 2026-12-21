@@ -806,3 +806,27 @@ fn memory_stops_at_page_boundaries() {
     assert_eq!(data, [vc(42)]);
     assert!(!memory.in_memory(next));
 }
+
+#[test]
+fn memory_detaches_only_pages_that_change() {
+    use crate::{memory::READ_CACHE, vc, Radius};
+    let mut state = Radius::new("../tests/hello").entry_state();
+    let base = 0x100000;
+    let next = base + READ_CACHE as u64;
+    state.memory.write(base, &mut vec![vc(42); READ_CACHE * 3]);
+    let mut copy = state.clone();
+    assert!(std::ptr::eq(&*copy.memory.mem, &*state.memory.mem));
+    copy.memory.write(next - 1, &mut [vc(1), vc(2)]);
+    let untouched = next + READ_CACHE as u64;
+    assert!(std::ptr::eq(
+        &*copy.memory.mem[&untouched],
+        &*state.memory.mem[&untouched]
+    ));
+    assert_eq!(copy.memory_read_bytes(next - 1, 2), [1, 2]);
+    assert_eq!(state.memory_read_bytes(next - 1, 2), [42, 42]);
+    let independent = state.duplicate();
+    assert!(std::ptr::eq(
+        &*independent.memory.mem[&base],
+        &*state.memory.mem[&base]
+    ));
+}
