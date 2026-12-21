@@ -70,13 +70,45 @@ fn baseline() {
             .mem
             .insert(0x100000 + page * 4096, vec![vc(page); 256]);
     }
+    measure("clone and write x100", || {
+        for i in 0..100 {
+            let mut copy = black_box(state.clone());
+            copy.memory.write(0x100000, &mut [vc(i)]);
+            assert_eq!(copy.memory.mem[&0x100000][0], vc(i));
+            assert_eq!(state.memory.mem[&0x100000][0], vc(0));
+        }
+    });
     measure("duplicate x10", || {
         for _ in 0..10 {
             let copy = black_box(state.duplicate());
             assert_eq!(copy.memory.mem, state.memory.mem);
         }
     });
+    let byte = state.bv("byte", 8);
+    state.assert_bv(&byte._eq(&state.bvv(42, 8)));
+    let mut bytes: Vec<_> = (0..64)
+        .map(|i| crate::Value::Symbolic(byte.add(&state.bvv(i, 8)), 1))
+        .collect();
+    state.memory.write(0x100000, &mut bytes);
+    measure("symbolic read x64", || {
+        assert_eq!(
+            state.memory_read_bytes(0x100000, 64),
+            (42..106).collect::<Vec<_>>()
+        );
+    });
     let mut solver = Solver::default();
+    measure("constants x10000", || {
+        for i in 0..10000 {
+            let value = black_box(i);
+            assert_eq!(solver.bvv(value, 64).as_u64(), Some(value));
+        }
+    });
+    let word = crate::Value::Symbolic(solver.bv("word", 64), 1);
+    measure("identity x10000", || {
+        for _ in 0..10000 {
+            assert_eq!(black_box(word.add(&vc(0))), word);
+        }
+    });
     let x = solver.bv("input", 16);
     solver.assert_bv(&x._eq(&solver.bvv(42, 16)));
     measure("arithmetic x128", || {
