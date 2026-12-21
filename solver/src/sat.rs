@@ -4,7 +4,7 @@ use crate::{Budget, Gate, Stop};
 
 pub(crate) type Lit = i32;
 type Clause = [Lit; 3];
-const NO_REASON: usize = usize::MAX;
+const NONE: usize = usize::MAX;
 
 pub(crate) fn index(lit: Lit) -> usize {
     lit.unsigned_abs() as usize
@@ -12,6 +12,13 @@ pub(crate) fn index(lit: Lit) -> usize {
 
 fn slot(lit: Lit) -> usize {
     2 * index(lit) + usize::from(lit < 0)
+}
+
+// Each non-unit clause owns two entries. Moving a watch only relinks
+// an existing entry, so propagation never allocates a literal's watch list.
+struct Watch {
+    clause: usize,
+    next: usize,
 }
 
 #[derive(Default)]
@@ -25,7 +32,8 @@ struct Search {
     choices: Vec<(usize, usize)>,
     // Zero-terminated clauses. Reasons and watch lists store start offsets.
     clauses: Vec<Lit>,
-    watches: Vec<Vec<usize>>,
+    heads: Vec<usize>,
+    watches: Vec<Watch>,
     units: Vec<Lit>,
     seen: Vec<bool>,
     learned: Vec<Lit>,
@@ -39,9 +47,9 @@ impl Search {
         self.values.resize(size, 0);
         self.values[1] = 1;
         self.levels.resize(size, 0);
-        self.reasons.resize(size, NO_REASON);
+        self.reasons.resize(size, NONE);
         self.seen.resize(size, false);
-        self.watches.resize_with(2 * size, Vec::new);
+        self.heads.resize(2 * size, NONE);
     }
 
     fn attach(&mut self, start: usize) {
@@ -50,8 +58,14 @@ impl Search {
         if b == 0 {
             self.units.push(a);
         } else {
-            self.watches[slot(a)].push(start);
-            self.watches[slot(b)].push(start);
+            for lit in [a, b] {
+                let head = &mut self.heads[slot(lit)];
+                self.watches.push(Watch {
+                    clause: start,
+                    next: *head,
+                });
+                *head = self.watches.len() - 1;
+            }
         }
     }
 
@@ -90,9 +104,13 @@ impl Search {
             let false_lit = -self.trail[self.pending];
             let watched = slot(false_lit);
             self.pending += 1;
-            let mut i = 0;
-            while i < self.watches[watched].len() {
-                let start = self.watches[watched][i];
+            let mut previous = NONE;
+            let mut i = self.heads[watched];
+            while i != NONE {
+                let Watch {
+                    clause: start,
+                    next,
+                } = self.watches[i];
                 if self.clauses[start] == false_lit {
                     self.clauses.swap(start, start + 1);
                 }
@@ -107,8 +125,15 @@ impl Search {
                         k += 1;
                     }
                     if self.clauses[k] != 0 {
-                        self.watches[watched].swap_remove(i);
-                        self.watches[slot(self.clauses[k])].push(start);
+                        if previous == NONE {
+                            self.heads[watched] = next;
+                        } else {
+                            self.watches[previous].next = next;
+                        }
+                        let head = &mut self.heads[slot(self.clauses[k])];
+                        self.watches[i].next = *head;
+                        *head = i;
+                        i = next;
                         self.clauses.swap(start + 1, k);
                         continue;
                     }
@@ -116,7 +141,8 @@ impl Search {
                         return Ok(Some(start));
                     }
                 }
-                i += 1;
+                previous = i;
+                i = next;
             }
         }
         Ok(None)
@@ -165,7 +191,7 @@ impl Search {
                 break;
             }
             reason = self.reasons[pivot];
-            debug_assert_ne!(reason, NO_REASON);
+            debug_assert_ne!(reason, NONE);
         }
         for &lit in &self.learned[1..] {
             self.seen[index(lit)] = false;
@@ -182,12 +208,12 @@ impl Search {
         self.undo(0);
         self.choices.clear();
         for i in 0..self.units.len() {
-            if !self.assign(self.units[i], NO_REASON) {
+            if !self.assign(self.units[i], NONE) {
                 return Ok(false);
             }
         }
         for root in roots {
-            if !self.assign(root, NO_REASON) {
+            if !self.assign(root, NONE) {
                 return Ok(false);
             }
         }
@@ -218,7 +244,7 @@ impl Search {
             }
             budget.decide()?;
             self.choices.push((self.trail.len(), next));
-            self.assign(-inputs[next], NO_REASON);
+            self.assign(-inputs[next], NONE);
             next += 1;
         }
     }
