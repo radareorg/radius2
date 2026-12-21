@@ -150,6 +150,8 @@ impl Registers {
                 .insert(reg_obj.reg_info.name.clone(), reg_obj);
         }
 
+        registers.add_vector_lanes();
+
         for alias in &reg_info.alias_info {
             registers
                 .aliases
@@ -182,6 +184,33 @@ impl Registers {
         }
 
         registers
+    }
+
+    // Indexed ESIL operands are 64-bit views, not independent registers.
+    // Append them after real registers so writeback sees the owner first.
+    fn add_vector_lanes(&mut self) {
+        for i in 0..self.indexes.len() {
+            let info = &self.indexes[i].reg_info;
+            if !matches!(
+                info.type_str.as_str(),
+                "vec64" | "vec128" | "vec256" | "vec512"
+            ) {
+                continue;
+            }
+            let lanes = info.size / 64;
+            for lane in 0..lanes {
+                let mut view = self.indexes[i].clone();
+                view.reg_info.name = format!("{}[{lane}]", view.reg_info.name);
+                if self.regs.contains_key(&view.reg_info.name) {
+                    continue;
+                }
+                view.reg_info.offset += 64 * lane;
+                view.reg_info.size = 64;
+                view.index = self.indexes.len();
+                self.indexes.push(view.clone());
+                self.regs.insert(view.reg_info.name.clone(), view);
+            }
+        }
     }
 
     /// Get the value of the register `reg`

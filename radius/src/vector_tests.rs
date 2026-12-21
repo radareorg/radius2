@@ -42,3 +42,25 @@ fn vector_views_share_storage_and_preserve_unwritten_bits() {
     s.registers.set("eax", vc(3));
     assert_eq!(s.registers.get("rax").as_u64(), Some(3));
 }
+
+#[test]
+fn indexed_vector_operands_and_avx_upper_clears() {
+    let mut r = Radius::new("../tests/hello");
+    let mut s = r.entry_state();
+    for (name, lanes) in [("mm", 1), ("xmm", 2), ("ymm", 4), ("zmm", 8)] {
+        for lane in 0..lanes {
+            let a = format!("{name}0[{lane}]");
+            let b = format!("{name}1[{lane}]");
+            r.processor
+                .parse_expression(&mut s, &format!("0x55,{a},=,0xaa,{b},=,{b},{a},^,{a},="));
+            assert_eq!(s.incomplete_reason(), None);
+            assert_eq!(s.registers.get(&a).as_u64(), Some(255));
+        }
+    }
+    r.processor
+        .parse_expression(&mut s, "0,zmm0[4],=,0,zmm0[5],=,0,zmm0[6],=,0,zmm0[7],=");
+    assert_eq!(s.registers.get("zmm0").slice(255, 192).as_u64(), Some(255));
+    assert_eq!(s.registers.get("zmm0").slice(511, 448).as_u64(), Some(0));
+    r.processor.parse_expression(&mut s, "1,xmm0[2],=");
+    assert_eq!(s.incomplete_reason(), Some(Incomplete::UnsupportedEsil));
+}
