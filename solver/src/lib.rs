@@ -118,6 +118,13 @@ impl Arena {
         }
     }
 
+    fn equal(&mut self, a: &[Lit], b: &[Lit]) -> Lit {
+        a.iter().zip(b).fold(1, |same, (&x, &y)| {
+            let different = self.xor(x, y);
+            self.and(same, -different)
+        })
+    }
+
     fn select(&mut self, cond: Lit, yes: Lit, no: Lit) -> Lit {
         if yes == no || cond == 1 {
             return yes;
@@ -248,9 +255,8 @@ impl BitVec {
     }
 
     pub fn eq(&self, rhs: &Self) -> Result<Self, Error> {
-        let diff = self.xor(rhs)?;
-        let mut arena = self.arena.borrow_mut();
-        let same = diff.bits.iter().fold(1, |eq, b| arena.and(eq, -b));
+        self.compatible(rhs)?;
+        let same = self.arena.borrow_mut().equal(&self.bits, &rhs.bits);
         Ok(self.term([same]))
     }
 

@@ -128,18 +128,23 @@ impl BitVec {
     fn less(&self, rhs: &Self, signed: bool) -> Result<Self, Error> {
         self.compatible(rhs)?;
         let mut arena = self.arena.borrow_mut();
+        // A single orientation shares the same decision gate for x < y and
+        // y < x. Both require inequality, so propagation alone excludes ties
+        // and opposite strict orders. Literal order only chooses orientation.
+        let reverse = self.bits > rhs.bits;
+        let (left, right) = if reverse { (rhs, self) } else { (self, rhs) };
+        let same = arena.equal(&left.bits, &right.bits);
         let mut lt = -1;
-        for (i, (&a, &b)) in self.bits.iter().zip(rhs.bits.iter()).enumerate() {
-            // Invert the sign-bit ordering for two's complement words.
-            let (a, b) = if signed && i + 1 == self.width() {
-                (-a, -b)
-            } else {
-                (a, b)
-            };
+        for (i, (&a, &b)) in left.bits.iter().zip(right.bits.iter()).enumerate() {
             let different = arena.xor(a, b);
-            lt = arena.select(different, b, lt);
+            let wins = if signed && i + 1 == self.width() {
+                -b
+            } else {
+                b
+            };
+            lt = arena.select(different, wins, lt);
         }
-        Ok(self.term([lt]))
+        Ok(self.term([arena.and(-same, if reverse { -lt } else { lt })]))
     }
 
     pub fn ult(&self, rhs: &Self) -> Result<Self, Error> {

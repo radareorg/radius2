@@ -38,3 +38,23 @@ fn compare_two_input_contracts_to_exhaustive_search() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn strict_order_conflicts_need_no_decisions() -> Result<(), Error> {
+    for width in [1, 8, 16, 32, 64, 128, 257] {
+        let mut s = Solver::new();
+        s.decision_limit = Some(0);
+        let x = s.variable("x", width)?;
+        let y = s.variable("y", width)?;
+        for (lt, gt) in [(x.ult(&y)?, y.ult(&x)?), (x.slt(&y)?, y.slt(&x)?)] {
+            let eq = x.eq(&y)?;
+            for pair in [[lt.clone(), gt.clone()], [gt, eq.clone()], [eq, lt]] {
+                assert!(matches!(s.check_assuming(&pair)?, Outcome::Unsat));
+            }
+        }
+        s.assert(&x.ult(&y)?)?;
+        s.assert(&y.ult(&x)?)?;
+        assert!(matches!(s.check(), Outcome::Unsat));
+    }
+    Ok(())
+}
