@@ -1,0 +1,10 @@
+[package]
+name = "radius-solver"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Standalone safe Rust solver for fixed-width bit-vector constraints"
+
+[lints.rust]
+unsafe_code = "forbid"
