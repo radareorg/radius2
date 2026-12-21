@@ -590,21 +590,39 @@ impl Value {
 
     #[inline]
     pub fn add(&self, rhs: &Value) -> Value {
+        if let Self::Concrete(0, taint) = rhs {
+            return self.with_taint(*taint);
+        }
+        if let Self::Concrete(0, taint) = self {
+            return rhs.with_taint(*taint);
+        }
         self.binary(rhs, BitVec::uext, u64::wrapping_add, BitVec::add)
     }
 
     #[inline]
     pub fn sub(&self, rhs: &Value) -> Value {
+        if let Self::Concrete(0, taint) = rhs {
+            return self.with_taint(*taint);
+        }
         self.binary(rhs, BitVec::uext, u64::wrapping_sub, BitVec::sub)
     }
 
     #[inline]
     pub fn mul(&self, rhs: &Value) -> Value {
+        if let Self::Concrete(1, taint) = rhs {
+            return self.with_taint(*taint);
+        }
+        if let Self::Concrete(1, taint) = self {
+            return rhs.with_taint(*taint);
+        }
         self.binary(rhs, BitVec::uext, u64::wrapping_mul, BitVec::mul)
     }
 
     #[inline]
     pub fn div(&self, rhs: &Value) -> Value {
+        if let Self::Concrete(1, taint) = rhs {
+            return self.with_taint(*taint);
+        }
         self.binary(
             rhs,
             BitVec::uext,
@@ -630,11 +648,23 @@ impl Value {
 
     #[inline]
     pub fn or(&self, rhs: &Value) -> Value {
+        if let Self::Concrete(0, taint) = rhs {
+            return self.with_taint(*taint);
+        }
+        if let Self::Concrete(0, taint) = self {
+            return rhs.with_taint(*taint);
+        }
         self.binary(rhs, BitVec::uext, |a, b| a | b, BitVec::or)
     }
 
     #[inline]
     pub fn xor(&self, rhs: &Value) -> Value {
+        if let Self::Concrete(0, taint) = rhs {
+            return self.with_taint(*taint);
+        }
+        if let Self::Concrete(0, taint) = self {
+            return rhs.with_taint(*taint);
+        }
         self.binary(rhs, BitVec::uext, |a, b| a ^ b, BitVec::xor)
     }
 

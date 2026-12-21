@@ -859,3 +859,28 @@ fn byte_reads_share_one_assignment_without_constraining_it() {
         Some(QueryError::Incomplete(Incomplete::Unknown))
     );
 }
+
+#[test]
+fn arithmetic_identities_keep_symbolic_width_and_both_taints() {
+    use crate::{solver::Solver, Value};
+    let solver = Solver::default();
+    let zero = Value::Concrete(0, 2);
+    let one = Value::Concrete(1, 2);
+    for width in [1, 8, 64, 128] {
+        let v = Value::Symbolic(solver.bv(&format!("v{width}"), width), 1);
+        for result in [
+            v.add(&zero),
+            zero.add(&v),
+            v.sub(&zero),
+            v.mul(&one),
+            one.mul(&v),
+            v.div(&one),
+            zero.or(&v),
+            v.or(&zero),
+            v.xor(&zero),
+            zero.xor(&v),
+        ] {
+            assert_eq!(result, v.with_taint(2));
+        }
+    }
+}
