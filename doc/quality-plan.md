@@ -10,7 +10,27 @@ The [solver stack](../vendor/README.md) now builds from local workspace members.
 
 Phase 2 added three-way feasibility checks, explicit enumeration limits and checked unsigned bounds. The scheduler retains incomplete states for diagnostics. See [solver outcomes](../radius/README.md#solver-outcomes) and [time limits](solve.md#time-limits) for the library and CLI contracts.
 
-See [Phase 3 measurements](#phase-3-measurements) for current benchmarks. The baseline and original review below retain their historical source locations.
+See [engine measurements](#engine-measurements) for the latest benchmarks. The baseline and original review below retain their historical source locations.
+
+## Engine measurements
+
+Compared `9f3a164` and `47d1b5f` on macOS arm64 with the command and sampling method below. The extended harness runs the arithmetic case on a fresh solver, keeping it separate from the constant construction case. Each result is the median of five alternating runs, each reporting its median of 11 samples. Times include result checks.
+
+| Work per sample | Before (µs) | After (µs) | Time saved |
+| --- | ---: | ---: | ---: |
+| 20 hello executions including state clones | 12,982 | 9,752 | 24.9% |
+| 50,000 register iterations | 9,104 | 9,096 | Within noise |
+| 100 state clones with a one-byte write | 5,773 | 439 | 92.4% |
+| 10 independent state duplicates | 1,008 | 466 | 53.8% |
+| 64 symbolic bytes read together | 8,301 | 142 | 98.3% |
+| 10,000 small constants constructed and read at 64 bits | 3,517 | 840 | 76.1% |
+| 10,000 additions of zero to a symbolic word | 2,085 | 106 | 94.9% |
+| 4 queries after repeated constant construction | 33,646 | 167 | 99.5% |
+| 128 arithmetic queries | 22,117 | 5,728 | 74.1% |
+
+A symbolic buffer now needs one SAT check instead of 64 in this fixture. A concrete buffer skips the solver. Scoped queries generate assignments for asserted terms and evaluate other expressions on demand. The constant-heavy case deliberately stresses that distinction. The speedups are specific to these workloads and include Rust and native costs.
+
+At `47d1b5f` the compact profile reduced the executable from 2,830,176 to 2,040,416 bytes and the bundled C archive from 2,163,560 to 1,849,360 bytes. The compact profile strips symbols. All timings above use standard release builds.
 
 ## Phase 3 measurements
 

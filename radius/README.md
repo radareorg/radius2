@@ -66,6 +66,20 @@ fn main() {
 }
 ```
 
+### State copies
+
+Cloning a state shares register metadata and memory pages until mutation.
+Register values remain independent. The first memory write copies the page
+table and the affected pages. Use `state.duplicate()` for an independent
+solver. It can still share concrete pages.
+
+Code using `Registers::get`, `Registers::set`, `Memory::read` and
+`Memory::write` needs no changes. Code that names the public field types
+should use `shared::Shared<T>` for `Registers::{aliases, regs, indexes}`
+and `memory::Pages` for `Memory::mem`. The latter stores shared vectors.
+Use `.into()` when assigning an owned collection to a shared field.
+The `mem.insert(address, values)` helper accepts an owned vector.
+
 ### Solver outcomes
 
 Use `RadiusOption::SolverTimeout(Duration::from_millis(500))` to set a
