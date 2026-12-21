@@ -257,7 +257,6 @@ pub(crate) struct Engine {
     search: Search,
     // Map sparse arena IDs to dense SAT variables only when used.
     local: Vec<Lit>,
-    encoded: Vec<bool>,
     active: Vec<bool>,
     reachable: Vec<Lit>,
     // Each root records where its newly reachable gates begin.
@@ -268,15 +267,8 @@ pub(crate) struct Engine {
 }
 
 impl Engine {
-    fn variable(&mut self, lit: Lit) -> Lit {
-        let id = &mut self.local[index(lit)];
-        if *id == 0 {
-            // The arena already bounds the number of variables by Lit::MAX.
-            let next = self.search.values.len();
-            self.search.grow(next + 1);
-            *id = next as Lit;
-        }
-        *id * lit.signum()
+    fn variable(&self, lit: Lit) -> Lit {
+        self.local[index(lit)] * lit.signum()
     }
 
     fn encode(&mut self, z: Lit, gate: Gate) {
@@ -324,6 +316,12 @@ impl Engine {
             }
             self.roots.truncate(common);
         }
+        // Number the new gates first so we can size the SAT arrays once.
+        let first = self.search.values.len();
+        let mut next = first;
+        let mut words = 0;
+        let mut watches = 0;
+        let prefix = self.reachable.len();
         for root in roots {
             self.roots.push((root, self.reachable.len()));
             self.pending.push(root);
@@ -335,11 +333,35 @@ impl Engine {
                 budget.check_time()?;
                 let z = i as Lit;
                 self.reachable.push(z);
-                if !std::mem::replace(&mut self.encoded[i], true) {
-                    self.encode(z, nodes[i]);
+                if self.local[i] == 0 {
+                    self.local[i] = next as Lit;
+                    next += 1;
+                    // AND has two binary clauses and one ternary. XOR has
+                    // four ternaries. Each clause includes a terminator.
+                    let (size, links) = match nodes[i] {
+                        Gate::Input => (0, 0),
+                        Gate::And(..) => (10, 6),
+                        Gate::Xor(..) => (16, 8),
+                    };
+                    words += size;
+                    watches += links;
                 }
                 if let Gate::And(a, b) | Gate::Xor(a, b) = nodes[i] {
                     self.pending.extend([a, b]);
+                }
+            }
+        }
+        if next > first {
+            self.search.grow(next);
+            self.search.clauses.reserve(words);
+            self.search.watches.reserve(watches);
+            for j in prefix..self.reachable.len() {
+                if j % 1024 == 0 {
+                    budget.check_time()?;
+                }
+                let z = self.reachable[j];
+                if index(self.local[index(z)]) >= first {
+                    self.encode(z, nodes[index(z)]);
                 }
             }
         }
@@ -370,8 +392,7 @@ impl Engine {
             *self = Self::default();
         }
         let size = roots.clone().map(index).max().unwrap_or(1) + 1;
-        if size > self.encoded.len() {
-            self.encoded.resize(size, false);
+        if size > self.local.len() {
             self.active.resize(size, false);
             self.local.resize(size, 0);
             self.local[1] = 1;
