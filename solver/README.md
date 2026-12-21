@@ -69,14 +69,18 @@ fn main() -> Result<(), Error> {
 ## Implementation and limits
 
 The solver lowers words into shared AND and XOR gates with complemented
-edges, simplifies constants and reuses identical gates. Each check encodes
-the reachable gates as clauses, then runs conflict-driven clause
+edges, simplifies constants and reuses identical gates. Checks incrementally encode
+newly reachable gates as clauses and run conflict-driven clause
 learning (CDCL) with two watched literals, first-UIP conflict analysis and
 non-chronological backtracking. Unassigned inputs default to
 zero when completing a satisfying model.
 
 Use this for small constraints and testing. SAT search can grow exponentially.
-Checks currently start with a fresh clause database.
+Checks reuse gate definitions, watch lists and learned clauses across
+assumptions, scopes and clones. Each search starts with a fresh assignment.
+Learned clauses retain their assumption dependencies. The cache rebuilds
+between checks when learned storage exceeds the larger of the encoded
+gate storage and 65,536 literals. This is not a per-query memory limit.
 Multiplication and division can build quadratic-size circuits. The arena
 retains terms until the last solver, term and model in its family are dropped.
 Use fresh solver families for unrelated batches and bound widths before

@@ -6,7 +6,7 @@ pub use query::{Completion, Enumeration};
 mod sat;
 mod word;
 
-use sat::{index, Clause, Lit};
+use sat::{index, Lit};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -66,6 +66,7 @@ enum Gate {
 }
 
 struct Arena {
+    engine: sat::Engine,
     nodes: Vec<Gate>,
     cache: HashMap<Gate, Lit>,
     names: HashMap<String, Rc<[Lit]>>,
@@ -135,45 +136,6 @@ impl Arena {
         let a = self.and(cond, yes);
         let b = self.and(-cond, no);
         self.or(a, b)
-    }
-
-    fn solve(&self, roots: &[Lit], budget: &mut Budget) -> Result<Option<Vec<i8>>, Stop> {
-        budget.check_time()?;
-        // A gate only references earlier nodes. Later expressions cannot
-        // affect this check, even when other branches share the arena.
-        let size = roots.iter().map(|&r| index(r)).max().unwrap_or(1) + 1;
-        let mut active = vec![false; size];
-        active[1] = true;
-        let mut pending = roots.to_vec();
-        let mut clauses: Vec<Clause> = Vec::new();
-        let mut inputs = Vec::new();
-        while let Some(lit) = pending.pop() {
-            let i = index(lit);
-            if std::mem::replace(&mut active[i], true) {
-                continue;
-            }
-            budget.check_time()?;
-            let z = i as Lit;
-            let (a, b) = match self.nodes[i] {
-                Gate::Input => {
-                    inputs.push(z);
-                    continue;
-                }
-                Gate::And(a, b) => {
-                    clauses.extend([[-z, a, -1], [-z, b, -1], [z, -a, -b]]);
-                    (a, b)
-                }
-                Gate::Xor(a, b) => {
-                    clauses.extend([[-z, a, b], [-z, -a, -b], [z, -a, b], [z, a, -b]]);
-                    (a, b)
-                }
-            };
-            pending.extend([a, b]);
-        }
-        // Prefer high bits of recently constructed inputs, independent
-        // of assertion order.
-        inputs.sort_unstable_by(|a, b| b.cmp(a));
-        sat::solve(size, clauses, &inputs, roots, budget)
     }
 }
 
@@ -360,6 +322,7 @@ impl Solver {
     pub fn new() -> Self {
         Self {
             arena: Rc::new(RefCell::new(Arena {
+                engine: sat::Engine::default(),
                 nodes: vec![Gate::Input; 2],
                 cache: HashMap::new(),
                 names: HashMap::new(),
@@ -445,10 +408,12 @@ impl Solver {
             timeout: self.timeout,
             remaining: self.decision_limit,
         };
-        match self.arena.borrow().solve(roots, &mut budget) {
+        let mut arena = self.arena.borrow_mut();
+        let Arena { engine, nodes, .. } = &mut *arena;
+        match engine.solve(nodes, roots, &mut budget) {
             Ok(Some(values)) => Outcome::Sat(Model {
                 arena: self.arena.clone(),
-                nodes: self.arena.borrow().nodes.len(),
+                nodes: nodes.len(),
                 values: RefCell::new(values),
             }),
             Ok(None) => Outcome::Unsat,

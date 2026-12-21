@@ -1,9 +1,9 @@
 //! Conflict-driven clause learning with two watched literals per clause.
 //! Literal 1 is always true. Binary input clauses use -1 for padding.
-use crate::{Budget, Stop};
+use crate::{Budget, Gate, Stop};
 
 pub(crate) type Lit = i32;
-pub(crate) type Clause = [Lit; 3];
+type Clause = [Lit; 3];
 const NO_REASON: usize = usize::MAX;
 
 pub(crate) fn index(lit: Lit) -> usize {
@@ -33,6 +33,9 @@ struct Search {
 
 impl Search {
     fn grow(&mut self, size: usize) {
+        if self.values.len() >= size {
+            return;
+        }
         self.values.resize(size, 0);
         self.values[1] = 1;
         self.levels.resize(size, 0);
@@ -216,22 +219,123 @@ impl Search {
     }
 }
 
-pub(crate) fn solve(
-    size: usize,
-    clauses: Vec<Clause>,
-    inputs: &[Lit],
-    roots: &[Lit],
-    budget: &mut Budget,
-) -> Result<Option<Vec<i8>>, Stop> {
-    let mut search = Search::default();
-    search.grow(size);
-    for (i, clause) in clauses.into_iter().enumerate() {
-        if i % 1024 == 0 {
-            budget.check_time()?;
+/// Gate definitions and learned clauses are valid throughout an arena's
+/// lifetime. Only the reachable inputs of the current query require choices.
+#[derive(Default)]
+pub(crate) struct Engine {
+    search: Search,
+    encoded: Vec<bool>,
+    active: Vec<bool>,
+    reachable: Vec<Lit>,
+    // Each root records where its newly reachable gates begin.
+    roots: Vec<(Lit, usize)>,
+    inputs: Vec<Lit>,
+    pending: Vec<Lit>,
+    base_words: usize,
+}
+
+impl Engine {
+    fn encode(&mut self, z: Lit, gate: Gate) {
+        let start = self.search.clauses.len();
+        match gate {
+            Gate::Input => (),
+            Gate::And(a, b) => {
+                self.search.add([-z, a, -1]);
+                self.search.add([-z, b, -1]);
+                self.search.add([z, -a, -b]);
+            }
+            Gate::Xor(a, b) => {
+                self.search.add([-z, a, b]);
+                self.search.add([-z, -a, -b]);
+                self.search.add([z, -a, b]);
+                self.search.add([z, a, -b]);
+            }
         }
-        search.add(clause);
+        self.base_words += self.search.clauses.len() - start;
     }
-    Ok(search
-        .check(inputs, roots, budget)?
-        .then_some(search.values))
+
+    fn sync(&mut self, nodes: &[Gate], roots: &[Lit], budget: &Budget) -> Result<(), Stop> {
+        let common = self
+            .roots
+            .iter()
+            .zip(roots)
+            .take_while(|((a, _), b)| a == *b)
+            .count();
+        if common == roots.len() && common == self.roots.len() {
+            return Ok(());
+        }
+        if let Some(&(_, checkpoint)) = self.roots.get(common) {
+            for z in self.reachable.drain(checkpoint..) {
+                self.active[index(z)] = false;
+            }
+            self.roots.truncate(common);
+        }
+        for &root in &roots[common..] {
+            self.roots.push((root, self.reachable.len()));
+            self.pending.push(root);
+            while let Some(lit) = self.pending.pop() {
+                let i = index(lit);
+                if i == 1 || std::mem::replace(&mut self.active[i], true) {
+                    continue;
+                }
+                budget.check_time()?;
+                let z = i as Lit;
+                self.reachable.push(z);
+                if !std::mem::replace(&mut self.encoded[i], true) {
+                    self.encode(z, nodes[i]);
+                }
+                if let Gate::And(a, b) | Gate::Xor(a, b) = nodes[i] {
+                    self.pending.extend([a, b]);
+                }
+            }
+        }
+        self.inputs.clear();
+        self.inputs.extend(
+            self.reachable
+                .iter()
+                .copied()
+                .filter(|&z| nodes[index(z)] == Gate::Input),
+        );
+        self.inputs.sort_unstable_by(|a, b| b.cmp(a));
+        Ok(())
+    }
+
+    pub(crate) fn solve(
+        &mut self,
+        nodes: &[Gate],
+        roots: &[Lit],
+        budget: &mut Budget,
+    ) -> Result<Option<Vec<i8>>, Stop> {
+        budget.check_time()?;
+        // Bound retained learned storage between checks. Rebuilding only
+        // discards performance hints, never assertions or model snapshots.
+        if self.search.clauses.len() - self.base_words > self.base_words.max(65536) {
+            *self = Self::default();
+        }
+        let size = roots.iter().map(|&r| index(r)).max().unwrap_or(1) + 1;
+        if size > self.encoded.len() {
+            self.encoded.resize(size, false);
+            self.active.resize(size, false);
+            self.search.grow(size);
+        }
+        if let Err(stop) = self.sync(nodes, roots, budget) {
+            // A partial traversal cannot serve as a prefix for another check.
+            *self = Self::default();
+            return Err(stop);
+        }
+        if !self.search.check(&self.inputs, roots, budget)? {
+            return Ok(None);
+        }
+        budget.check_time()?;
+        // Only current inputs are constrained. Gates from unrelated queries
+        // can also propagate, so exclude them from this model's snapshot.
+        let mut values = vec![0; size];
+        values[1] = 1;
+        for &lit in &self.reachable {
+            let i = index(lit);
+            values[i] = self.search.values[i];
+            debug_assert_ne!(values[i], 0);
+        }
+        Ok(Some(values))
+    }
 }

@@ -150,3 +150,51 @@ fn conflict_backjumps_over_unrelated_decisions() -> Result<(), Error> {
     assert!(matches!(s.check_assuming(&[x.not()])?, Outcome::Unsat));
     Ok(())
 }
+
+#[test]
+fn learned_clauses_survive_checks_without_leaking_assumptions() -> Result<(), Error> {
+    use radius_solver::{Outcome::*, Stop};
+    let mut s = Solver::new();
+    let x = s.variable("x", 1)?;
+    let y = s.variable("y", 1)?;
+    let rules = [
+        x.or(&y)?,
+        x.or(&y.not())?,
+        x.not().or(&y)?,
+        x.not().or(&y.not())?,
+    ];
+    s.decision_limit = Some(0);
+    assert!(matches!(
+        s.check_assuming(&rules)?,
+        Unknown(Stop::DecisionLimit)
+    ));
+    s.decision_limit = Some(1);
+    assert!(matches!(s.check_assuming(&rules)?, Unsat));
+    s.decision_limit = Some(0);
+    assert!(matches!(s.check_assuming(&rules)?, Unsat));
+    let mut sibling = s.clone();
+    s.push();
+    for rule in &rules {
+        s.assert(rule)?;
+    }
+    assert!(matches!(s.check(), Unsat));
+    sibling.assert(&y)?;
+    let Sat(model) = sibling.check() else {
+        panic!()
+    };
+    assert_eq!(model.u64(&x), Some(0));
+    assert_eq!(model.u64(&y), Some(1));
+    s.pop()?;
+    for (i, rule) in rules.iter().enumerate() {
+        let fixed = [
+            if i < 2 { x.not() } else { x.clone() },
+            if i % 2 == 0 { y.not() } else { y.clone() },
+        ];
+        let Sat(m) = s.check_assuming(&fixed)? else {
+            panic!()
+        };
+        assert_eq!(m.u64(rule), Some(0));
+    }
+    assert!(matches!(s.check_assuming(&rules)?, Unsat));
+    Ok(())
+}
