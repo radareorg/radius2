@@ -229,6 +229,8 @@ impl Search {
 #[derive(Default)]
 pub(crate) struct Engine {
     search: Search,
+    // Map sparse arena IDs to dense SAT variables only when used.
+    local: Vec<Lit>,
     encoded: Vec<bool>,
     active: Vec<bool>,
     reachable: Vec<Lit>,
@@ -240,16 +242,30 @@ pub(crate) struct Engine {
 }
 
 impl Engine {
+    fn variable(&mut self, lit: Lit) -> Lit {
+        let id = &mut self.local[index(lit)];
+        if *id == 0 {
+            // The arena already bounds the number of variables by Lit::MAX.
+            let next = self.search.values.len();
+            self.search.grow(next + 1);
+            *id = next as Lit;
+        }
+        *id * lit.signum()
+    }
+
     fn encode(&mut self, z: Lit, gate: Gate) {
+        let z = self.variable(z);
         let start = self.search.clauses.len();
         match gate {
             Gate::Input => (),
             Gate::And(a, b) => {
+                let (a, b) = (self.variable(a), self.variable(b));
                 self.search.add([-z, a, -1]);
                 self.search.add([-z, b, -1]);
                 self.search.add([z, -a, -b]);
             }
             Gate::Xor(a, b) => {
+                let (a, b) = (self.variable(a), self.variable(b));
                 self.search.add([-z, a, b]);
                 self.search.add([-z, -a, -b]);
                 self.search.add([z, -a, b]);
@@ -309,6 +325,9 @@ impl Engine {
                 .filter(|&z| nodes[index(z)] == Gate::Input),
         );
         self.inputs.sort_unstable_by(|a, b| b.cmp(a));
+        for z in &mut self.inputs {
+            *z = self.local[index(*z)];
+        }
         Ok(())
     }
 
@@ -328,14 +347,18 @@ impl Engine {
         if size > self.encoded.len() {
             self.encoded.resize(size, false);
             self.active.resize(size, false);
-            self.search.grow(size);
+            self.local.resize(size, 0);
+            self.local[1] = 1;
+            self.search.grow(2);
         }
         if let Err(stop) = self.sync(nodes, roots.clone(), budget) {
             // A partial traversal cannot serve as a prefix for another check.
             *self = Self::default();
             return Err(stop);
         }
-        if !self.search.check(&self.inputs, roots, budget)? {
+        let local = &self.local;
+        let mapped = roots.map(|lit| local[index(lit)] * lit.signum());
+        if !self.search.check(&self.inputs, mapped, budget)? {
             return Ok(None);
         }
         budget.check_time()?;
@@ -345,9 +368,31 @@ impl Engine {
         values[1] = 1;
         for &lit in &self.reachable {
             let i = index(lit);
-            values[i] = self.search.values[i];
+            values[i] = self.search.values[index(local[i])];
             debug_assert_ne!(values[i], 0);
         }
         Ok(Some(values))
     }
+}
+
+#[test]
+fn unused_arena_prefix_needs_no_sat_variables() -> Result<(), crate::Error> {
+    use crate::{Outcome, Solver};
+    let mut s = Solver::new();
+    let unused = s.variable("unused", 32_768)?;
+    let x = s.variable("x", 1)?;
+    s.assert(&x.not())?;
+    let Outcome::Sat(model) = s.check() else {
+        panic!()
+    };
+    assert_eq!(model.u64(&x), Some(0));
+    assert_eq!(s.arena.borrow().engine.search.values.len(), 3);
+    let first = unused.slice(0, 0)?;
+    let Outcome::Sat(next) = s.check_assuming(std::slice::from_ref(&first))? else {
+        panic!()
+    };
+    assert_eq!(next.u64(&first), Some(1));
+    assert_eq!(model.u64(&first), Some(0));
+    assert_eq!(s.arena.borrow().engine.search.values.len(), 4);
+    Ok(())
 }
