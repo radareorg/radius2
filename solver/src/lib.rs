@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+mod gates;
 mod query;
 pub use query::{Completion, Enumeration};
 mod sat;
@@ -79,63 +80,18 @@ impl Arena {
         id
     }
 
-    fn intern(&mut self, gate: Gate) -> Lit {
+    fn intern_pair(&mut self, xor: bool, a: Lit, b: Lit) -> Lit {
+        let gate = if xor {
+            Gate::Xor(a, b)
+        } else {
+            Gate::And(a, b)
+        };
         if let Some(&id) = self.cache.get(&gate) {
             return id;
         }
         let id = self.push(gate);
         self.cache.insert(gate, id);
         id
-    }
-
-    fn and(&mut self, a: Lit, b: Lit) -> Lit {
-        if a == -1 || b == -1 || a == -b {
-            -1
-        } else if a == 1 || a == b {
-            b
-        } else if b == 1 {
-            a
-        } else {
-            self.intern(Gate::And(a.min(b), a.max(b)))
-        }
-    }
-
-    fn or(&mut self, a: Lit, b: Lit) -> Lit {
-        -self.and(-a, -b)
-    }
-
-    fn xor(&mut self, a: Lit, b: Lit) -> Lit {
-        if a == b {
-            -1
-        } else if a == -b {
-            1
-        } else if a.abs() == 1 {
-            -a * b
-        } else if b.abs() == 1 {
-            -b * a
-        } else {
-            let (x, y) = (a.abs(), b.abs());
-            a.signum() * b.signum() * self.intern(Gate::Xor(x.min(y), x.max(y)))
-        }
-    }
-
-    fn equal(&mut self, a: &[Lit], b: &[Lit]) -> Lit {
-        a.iter().zip(b).fold(1, |same, (&x, &y)| {
-            let different = self.xor(x, y);
-            self.and(same, -different)
-        })
-    }
-
-    fn select(&mut self, cond: Lit, yes: Lit, no: Lit) -> Lit {
-        if yes == no || cond == 1 {
-            return yes;
-        }
-        if cond == -1 {
-            return no;
-        }
-        let a = self.and(cond, yes);
-        let b = self.and(-cond, no);
-        self.or(a, b)
     }
 }
 

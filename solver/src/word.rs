@@ -41,16 +41,8 @@ impl Arena {
     // inverted final carry is an unsigned borrow.
     fn sum(&mut self, a: &[Lit], b: &[Lit], subtract: bool) -> (Vec<Lit>, Lit) {
         debug_assert_eq!(a.len(), b.len());
-        let mut carry = if subtract { 1 } else { -1 };
-        let mut result = Vec::with_capacity(a.len());
-        for (&x, &y) in a.iter().zip(b) {
-            let y = if subtract { -y } else { y };
-            let pair = self.xor(x, y);
-            result.push(self.xor(pair, carry));
-            let generated = self.and(x, y);
-            let propagated = self.and(pair, carry);
-            carry = self.or(generated, propagated);
-        }
+        let mut result = vec![0; a.len()];
+        let carry = self.sum_into(a, b, subtract, &mut result);
         (result, carry)
     }
 }

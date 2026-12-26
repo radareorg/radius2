@@ -5,6 +5,33 @@ The crate uses the Rust standard library, forbids unsafe code and has no
 dependencies or native build step. Radius2 and its `--solve` command continue
 to use Boolector. The two solvers have separate APIs.
 
+## Native CFabric build
+
+From the solver directory, run `cfpkg build` and `cfpkg test`. These use
+CFabric directly without Cargo or rustc. The default library object is
+`target/host/dev/lib/libradius-solver.o`.
+
+CFabric's Rust subset lacks the shared ownership and collection types used
+by the full crate. Its entry point, `src/native.rs`, provides a bounded
+`Arena` with the same gate simplification, bit-vector equality, addition,
+subtraction and CNF encoding as the full crate. It uses fixed arrays and
+a fresh backtracking search with unit propagation on each call. The full
+`Solver` API, incremental CDCL engine and integration tests below require
+the standard library.
+
+- Allocate inputs with `Arena::input`. Use 1 for true, -1 for false and
+  negate a literal to invert it. Keep all terms in one arena. The arena
+  asserts on overflow after 1,022 inputs and gates combined.
+- Use equal-length, low-bit-first slices for `sum_into`. It returns carry
+  for addition and inverted borrow for subtraction.
+- `solve(roots, model, limit)` asserts all roots for this call and returns
+  1 for SAT, 0 for UNSAT or -1 on decision exhaustion. Supply a 1,024-entry
+  i32 model buffer. On SAT, positive literal IDs index values of 1 or -1.
+
+See the tests in `src/native.rs` for complete examples.
+
+## Standard library build
+
 From the workspace root run `cargo test --locked -p radius-solver`.
 Cargo may need registry metadata for other workspace members on first use.
 For a completely offline build with an empty Cargo cache, copy just the

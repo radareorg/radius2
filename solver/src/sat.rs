@@ -2,8 +2,10 @@
 //! Literal 1 is always true. Binary input clauses use -1 for padding.
 use crate::{Budget, Gate, Stop};
 
+#[path = "clauses.rs"]
+mod clauses;
+
 pub(crate) type Lit = i32;
-type Clause = [Lit; 3];
 const NONE: usize = usize::MAX;
 
 pub(crate) fn index(lit: Lit) -> usize {
@@ -69,7 +71,7 @@ impl Search {
         }
     }
 
-    fn add(&mut self, [a, b, c]: Clause) {
+    fn add(&mut self, a: Lit, b: Lit, c: Lit) {
         let start = self.clauses.len();
         self.clauses.extend([a, b]);
         if c != -1 {
@@ -278,16 +280,11 @@ impl Engine {
             Gate::Input => (),
             Gate::And(a, b) => {
                 let (a, b) = (self.variable(a), self.variable(b));
-                self.search.add([-z, a, -1]);
-                self.search.add([-z, b, -1]);
-                self.search.add([z, -a, -b]);
+                self.search.encode_and(z, a, b);
             }
             Gate::Xor(a, b) => {
                 let (a, b) = (self.variable(a), self.variable(b));
-                self.search.add([-z, a, b]);
-                self.search.add([-z, -a, -b]);
-                self.search.add([z, -a, b]);
-                self.search.add([z, a, -b]);
+                self.search.encode_xor(z, a, b);
             }
         }
         self.base_words += self.search.clauses.len() - start;

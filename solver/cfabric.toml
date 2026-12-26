@@ -1,0 +1,9 @@
+[package]
+name = "radius-solver"
+version = "0.1.0"
+language = "rust"
+kind = "lib"
+
+[lib]
+name = "radius-solver"
+path = "src/native.rs"
